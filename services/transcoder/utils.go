@@ -111,6 +111,18 @@ func isPreLockOnH264MidGOPNoise(message string) bool {
 		strings.Contains(message, "decode_slice_header error")
 }
 
+// isVerboseFilterFormatDump matches the multi-line pixel-format capability
+// dump FFmpeg emits immediately after "Impossible to convert between the
+// formats supported by the filter ...". Keeping the top-level error while
+// dropping the multi-kilobyte format list keeps owncast.log readable (the full
+// output is still written to transcoder.log).
+func isVerboseFilterFormatDump(message string) bool {
+	return strings.HasPrefix(message, "Link '") ||
+		message == "  Pixel formats:" ||
+		strings.HasPrefix(message, "    src: ") ||
+		strings.HasPrefix(message, "    dst: ")
+}
+
 func (c *transcoderLogClassifier) classify(line string) (string, bool, bool) {
 	if strings.Contains(line, "Stream mapping:") {
 		c.streamMapped = true
@@ -129,6 +141,9 @@ func (c *transcoderLogClassifier) classify(line string) (string, bool, bool) {
 		if strings.Contains(line, level) {
 			c.lastLevel = transcoderLogLevelError
 			cleaned := strings.Replace(line, level, "", 1)
+			if level == "[error] " && isVerboseFilterFormatDump(cleaned) {
+				return "", false, false
+			}
 			if !c.streamMapped && level == "[error] " && isPreLockOnH264MidGOPNoise(cleaned) {
 				return "", false, false
 			}

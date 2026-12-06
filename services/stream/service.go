@@ -113,6 +113,13 @@ type Service struct {
 	// stream flaps.
 	lastNotifiedUnixNano atomic.Int64
 
+	// webhookStartedEpoch records the broadcastEpoch for which a STREAM_STARTED
+	// webhook was actually emitted (after goLiveNotificationDelay and debounce).
+	// STREAM_STOPPED is only emitted when tearing down that matching epoch, so
+	// short reconnect storms never spam unpaired start/stop webhooks. Guarded by
+	// lifecycleMu.
+	webhookStartedEpoch uint64
+
 	// HLS transcoder plumbing. handler routes finished playlists/segments
 	// to the storage provider; fileWriter feeds the transcoder's output
 	// into handler.

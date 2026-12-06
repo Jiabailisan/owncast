@@ -162,4 +162,20 @@ func TestTranscoderLogClassifierSuppressesPreLockOnH264MidGOPNoiseOnly(t *testin
 	if msg, isWarn, ok := c.classify("[h264 @ 0x55f680e1e0c0] [error] non-existing PPS 0 referenced"); !ok || isWarn || msg == "" {
 		t.Fatalf("post-lock-on H.264 error should surface, got (%q, %v, %v)", msg, isWarn, ok)
 	}
+
+	// Verbose FFmpeg filter-graph pixel-format dumps are suppressed while the
+	// top-level Impossible to convert error itself still surfaces.
+	if msg, _, ok := c.classify("[error] Impossible to convert between the formats supported by the filter 'graph -1' and 'auto_scale_0'"); !ok || msg == "" {
+		t.Fatal("top-level filter conversion error must still surface")
+	}
+	for _, line := range []string{
+		"[error] Link 'auto_scale_0.default' -> 'Parsed_scale_cuda_0.default':",
+		"[error]   Pixel formats:",
+		"[error]     src: yuv420p yuyv422 rgb24",
+		"[error]     dst: cuda",
+	} {
+		if msg, _, ok := c.classify(line); ok {
+			t.Fatalf("verbose pixel-format dump line %q should be suppressed, surfaced %q", line, msg)
+		}
+	}
 }

@@ -451,6 +451,7 @@ func (s *Service) applyStreamOnline(broadcast *models.CurrentBroadcast, session 
 	s.broadcastSession = session
 	s.stats.StreamConnected = true
 	s.broadcastEpoch++
+	epoch := s.broadcastEpoch
 	s.stats.LastDisconnectTime = nil
 	s.stats.LastConnectTime = &now
 	s.stats.SessionMaxViewerCount = 0
@@ -470,17 +471,17 @@ func (s *Service) applyStreamOnline(broadcast *models.CurrentBroadcast, session 
 		go s.yp.Start()
 	}
 
-	go s.webhooks.SendStreamStatusEvent(models.StreamStarted, s.currentStreamTitle())
-
 	_ = s.chat.SendSystemAction("Stay tuned, the stream is **starting**!", true)
 	s.chat.SendAllWelcomeMessage()
 
-	// Send delayed notification messages.
+	// Send delayed notification messages and STREAM_STARTED webhook using the
+	// same warm-up and debounce window so short reconnect flaps do not spam
+	// Discord, Fediverse, or webhook subscribers.
 	s.lifecycleMu.Lock()
 	if s.onlineTimerCancelFunc != nil {
 		s.onlineTimerCancelFunc()
 	}
-	s.onlineTimerCancelFunc = s.startLiveStreamNotificationsTimer()
+	s.onlineTimerCancelFunc = s.startLiveStreamNotificationsTimer(epoch)
 	s.lifecycleMu.Unlock()
 
 	// Let peer Owncast servers refresh their featured-streams listing.
@@ -606,10 +607,30 @@ func (s *Service) applyStreamOffline(session ingest.Session) {
 	}()
 	_ = s.chat.SendSystemAction("The stream is ending.", true)
 
+	// Capture the title and broadcast epoch before beginOffline clears
+	// broadcastSession and StreamConnected, then cancel the pending go-live
+	// timer immediately so a stream ending during teardown cannot fire a late
+	// STREAM_STARTED webhook.
+	streamTitle := s.currentStreamTitle()
+	s.statsMu.RLock()
+	epoch := s.broadcastEpoch
+	s.statsMu.RUnlock()
+
 	// Capture the settings this broadcast started with and publish the offline state
 	// in the same critical section: every other reader sees the stream as offline
 	// immediately, while the cleanup below keeps working from the captured settings.
 	broadcast := s.beginOffline()
+
+	s.lifecycleMu.Lock()
+	if s.onlineTimerCancelFunc != nil {
+		s.onlineTimerCancelFunc()
+		s.onlineTimerCancelFunc = nil
+	}
+	shouldSendStoppedWebhook := epoch != 0 && s.webhookStartedEpoch == epoch
+	if shouldSendStoppedWebhook {
+		s.webhookStartedEpoch = 0
+	}
+	s.lifecycleMu.Unlock()
 
 	// Stop the federated stream-ping ticker so we don't keep advertising
 	// that we are live after the stream has ended, then tell followers we've
@@ -659,7 +680,9 @@ func (s *Service) applyStreamOffline(session ingest.Session) {
 	s.stopOnlineCleanupTimer()
 	s.saveStats()
 
-	go s.webhooks.SendStreamStatusEvent(models.StreamStopped, s.currentStreamTitle())
+	if shouldSendStoppedWebhook && s.webhooks != nil {
+		go s.webhooks.SendStreamStatusEvent(models.StreamStopped, streamTitle)
+	}
 }
 
 // StartOfflineCleanupTimer fires a cleanup after n minutes being
@@ -755,15 +778,21 @@ func (s *Service) stopOnlineCleanupTimer() {
 	}
 }
 
-// goLiveNotificationDelay is how long a stream must stay live before the federated
-// Go Live message and the push notifications go out, so a short test stream does
-// not notify every follower. It is cancelled outright if the stream ends first.
-const goLiveNotificationDelay = 15 * time.Second
+// goLiveNotificationDelay is how long a stream must stay live before the
+// federated Go Live message, push/Discord notifications, and STREAM_STARTED
+// webhook go out, so a short test stream or reconnect flap does not spam
+// subscribers. It is cancelled outright if the stream ends first.
+var (
+	goLiveNotificationDelay    = 15 * time.Second
+	goLiveNotificationDebounce = 10 * time.Minute
+)
 
-func (s *Service) startLiveStreamNotificationsTimer() context.CancelFunc {
-	// Send delayed notification messages. The caller stores the returned cancel
-	// function under lifecycleMu.
+func (s *Service) startLiveStreamNotificationsTimer(epoch uint64) context.CancelFunc {
+	// Send delayed notification messages and STREAM_STARTED webhook. The caller
+	// stores the returned cancel function under lifecycleMu.
 	c, cancelFunc := context.WithCancel(context.Background())
+	delay := goLiveNotificationDelay
+	debounce := goLiveNotificationDebounce
 
 	// The timer belongs to the stream that started it. If that stream ended or was replaced
 	// before the delay elapsed, this notification is about a stream that is no longer live and
@@ -771,33 +800,51 @@ func (s *Service) startLiveStreamNotificationsTimer() context.CancelFunc {
 	session := s.GetCurrentSession()
 
 	go func(c context.Context) {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+
 		select {
-		case <-time.After(goLiveNotificationDelay):
-			if lastNano := s.lastNotifiedUnixNano.Load(); lastNano != 0 && time.Since(time.Unix(0, lastNano)) < 10*time.Minute {
+		case <-timer.C:
+			// Lock order matches StartOfflineCleanupTimer: lifecycleMu -> statsMu.
+			s.lifecycleMu.Lock()
+			s.statsMu.RLock()
+			stillOnline := s.stats != nil && s.stats.StreamConnected && s.broadcastEpoch == epoch
+			s.statsMu.RUnlock()
+			if !stillOnline || s.GetCurrentSession() != session || c.Err() != nil {
+				s.lifecycleMu.Unlock()
 				return
 			}
-			if s.GetCurrentSession() != session {
+			if lastNano := s.lastNotifiedUnixNano.Load(); lastNano != 0 && time.Since(time.Unix(0, lastNano)) < debounce {
+				s.lifecycleMu.Unlock()
 				return
+			}
+			s.lastNotifiedUnixNano.Store(time.Now().UnixNano())
+			s.webhookStartedEpoch = epoch
+			s.lifecycleMu.Unlock()
+
+			title := s.currentStreamTitle()
+			if s.webhooks != nil {
+				go s.webhooks.SendStreamStatusEvent(models.StreamStarted, title)
 			}
 
 			// Send Fediverse message.
-			if s.configRepository.GetFederationEnabled() {
+			if s.configRepository != nil && s.activitypub != nil && s.configRepository.GetFederationEnabled() {
 				log.Traceln("Sending Federated Go Live message.")
 				if err := s.activitypub.SendLive(); err != nil {
 					log.Errorln(err)
 				}
 			}
 
-			// Send notification to those who have registered for them.
-			if notificationService, err := notifications.New(s.datastore, s.configRepository); err != nil {
-				log.Errorln(err)
-			} else {
-				// The title is resolved now, not when the timer started: a publisher may have
-				// set it in its stream key, and that overrides the saved default.
-				notificationService.Notify(s.currentStreamTitle())
+			// Send notification to those who have registered for them (Discord, browser push).
+			if s.datastore != nil && s.configRepository != nil {
+				if notificationService, err := notifications.New(s.datastore, s.configRepository); err != nil {
+					log.Errorln(err)
+				} else {
+					// The title is resolved now, not when the timer started: a publisher may have
+					// set it in its stream key, and that overrides the saved default.
+					notificationService.Notify(title)
+				}
 			}
-
-			s.lastNotifiedUnixNano.Store(time.Now().UnixNano())
 		case <-c.Done():
 		}
 	}(c)
