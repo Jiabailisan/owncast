@@ -116,9 +116,9 @@ func (s *Service) ServerObservationFor(viewerID string) ServerObservation {
 		observation.Suppressed = true
 	}
 
-	if id, ok := s.viewerPlaybackClients[viewerID]; ok {
-		if state, ok := s.clientPlayback[id]; ok && time.Since(state.LastUpdate) < playbackClientStaleTimeout {
-			observation.ClientID = id
+	if mapping, ok := s.viewerPlaybackClients[viewerID]; ok && time.Since(mapping.lastSeen) < playbackClientStaleTimeout {
+		if state, ok := s.clientPlayback[mapping.clientID]; ok && time.Since(state.LastUpdate) < playbackClientStaleTimeout {
+			observation.ClientID = mapping.clientID
 		}
 	}
 
@@ -134,6 +134,11 @@ func (s *Service) ServerObservationFor(viewerID string) ServerObservation {
 // states retained in memory between 2-minute prune passes so unauthenticated
 // CMCD/playback floods cannot exhaust memory.
 const maxTrackedPlaybackClients = 10000
+
+type viewerPlaybackMapping struct {
+	clientID string
+	lastSeen time.Time
+}
 
 // clientPlaybackState returns the live state for a report's client,
 // creating it if this is the client's first measurement, and stamps it as
@@ -167,7 +172,20 @@ func (s *Service) clientPlaybackState(report PlaybackReport) *ClientPlaybackStat
 		// so requests that player leaves undecorated are still measured
 		// against it instead of appearing as a second client.
 		if report.ClientReported && report.ClientID != report.ViewerID {
-			s.viewerPlaybackClients[report.ViewerID] = report.ClientID
+			if _, exists := s.viewerPlaybackClients[report.ViewerID]; exists || len(s.viewerPlaybackClients) < maxTrackedPlaybackClients {
+				s.viewerPlaybackClients[report.ViewerID] = viewerPlaybackMapping{
+					clientID: report.ClientID,
+					lastSeen: now,
+				}
+			} else {
+				s.prunePlaybackClients()
+				if len(s.viewerPlaybackClients) < maxTrackedPlaybackClients {
+					s.viewerPlaybackClients[report.ViewerID] = viewerPlaybackMapping{
+						clientID: report.ClientID,
+						lastSeen: now,
+					}
+				}
+			}
 		}
 	}
 
@@ -188,8 +206,12 @@ func (s *Service) prunePlaybackClients() {
 		}
 	}
 
-	for viewerID, clientID := range s.viewerPlaybackClients {
-		if _, ok := s.clientPlayback[clientID]; !ok {
+	for viewerID, mapping := range s.viewerPlaybackClients {
+		if time.Since(mapping.lastSeen) >= playbackClientStaleTimeout {
+			delete(s.viewerPlaybackClients, viewerID)
+			continue
+		}
+		if _, ok := s.clientPlayback[mapping.clientID]; !ok {
 			delete(s.viewerPlaybackClients, viewerID)
 		}
 	}

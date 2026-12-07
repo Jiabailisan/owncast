@@ -68,8 +68,11 @@ func (s *Service) makeVariantIndexOffline(index int, offlineFilePath string, off
 		log.Warnln(err)
 	}
 
-	if _, err := s.storage.Save(segmentFilePath, 0); err != nil {
-		log.Warnln(err)
+	storageBackend := s.currentStorage()
+	if storageBackend != nil {
+		if _, err := storageBackend.Save(segmentFilePath, 0); err != nil {
+			log.Warnln(err)
+		}
 	}
 
 	if utils.DoesFileExists(playlistFilePath) {
@@ -77,8 +80,10 @@ func (s *Service) makeVariantIndexOffline(index int, offlineFilePath string, off
 	} else {
 		createEmptyOfflinePlaylist(playlistFilePath, offlineFilename)
 	}
-	if _, err := s.storage.Save(playlistFilePath, 0); err != nil {
-		log.Warnln(err)
+	if storageBackend != nil {
+		if _, err := storageBackend.Save(playlistFilePath, 0); err != nil {
+			log.Warnln(err)
+		}
 	}
 }
 

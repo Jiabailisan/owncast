@@ -1,6 +1,7 @@
 package webrtc
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -271,6 +272,10 @@ func (h *whepHandler) writeSessionError(w http.ResponseWriter, r *http.Request, 
 		h.writeError(w, r, http.StatusBadRequest, CodeBadOffer, err.Error(), 0)
 	case errors.Is(err, ErrICEGatherTimeout):
 		h.writeError(w, r, http.StatusServiceUnavailable, CodeICEGatherTimeout, "ice gathering timed out", 1)
+	case errors.Is(err, ErrSessionNotFound):
+		h.writeError(w, r, http.StatusServiceUnavailable, CodeCapacity, "session reservation expired before completion", 1)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		h.writeError(w, r, http.StatusServiceUnavailable, CodeICEGatherTimeout, "signaling request canceled before completion", 1)
 	default:
 		log.Errorf("webrtc: creating session: %v", err)
 		h.writeError(w, r, http.StatusInternalServerError, CodeInternal, "internal webrtc error", 0)
@@ -386,7 +391,7 @@ func (s *Service) createViewerSession(r *http.Request, clientIP string, variantI
 		}
 	}()
 
-	peer, err := s.negotiate(eng, tracks, pruned)
+	peer, err := s.negotiate(r.Context(), eng, tracks, pruned)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -478,7 +483,7 @@ func effectiveAnswerH264LevelHex(cfg models.WebRTCConfig, leg *MediaLeg) string 
 
 // negotiate creates the PeerConnection, adds the variant tracks and performs
 // the WHEP offer/answer exchange with a bounded ICE gathering wait.
-func (s *Service) negotiate(eng *engine, tracks *variantTracks, pruned prunedOffer) (*negotiatedPeer, error) {
+func (s *Service) negotiate(ctx context.Context, eng *engine, tracks *variantTracks, pruned prunedOffer) (*negotiatedPeer, error) {
 	pc, getter, estimator, err := eng.newPeerConnection()
 	if err != nil {
 		return nil, err
@@ -494,7 +499,7 @@ func (s *Service) negotiate(eng *engine, tracks *variantTracks, pruned prunedOff
 
 		return nil, err
 	}
-	if err := answerOffer(peer, pruned); err != nil {
+	if err := answerOffer(ctx, peer, pruned); err != nil {
 		_ = pc.Close()
 		eng.release(pc)
 
@@ -519,7 +524,13 @@ func addVariantTracks(peer *negotiatedPeer, tracks *variantTracks) error {
 	return nil
 }
 
-func answerOffer(peer *negotiatedPeer, pruned prunedOffer) error {
+func answerOffer(ctx context.Context, peer *negotiatedPeer, pruned prunedOffer) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := peer.pc.SetRemoteDescription(webrtc.SessionDescription{
 		Type: webrtc.SDPTypeOffer,
 		SDP:  pruned.sdp,
@@ -534,10 +545,17 @@ func answerOffer(peer *negotiatedPeer, pruned prunedOffer) error {
 	if err := peer.pc.SetLocalDescription(answer); err != nil {
 		return fmt.Errorf("%w: set local description: %v", ErrBadOffer, err)
 	}
+	timer := time.NewTimer(iceGatherTimeout)
+	defer timer.Stop()
 	select {
 	case <-gatherComplete:
-	case <-time.After(iceGatherTimeout):
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
 		return ErrICEGatherTimeout
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	localAnswer := peer.pc.LocalDescription()
 	if localAnswer == nil {

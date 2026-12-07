@@ -459,6 +459,17 @@ func (s *Service) applyStreamOnline(broadcast *models.CurrentBroadcast, session 
 
 	s.StopOfflineCleanupTimer()
 
+	// Stop any running offline transcoder before resetting/swapping storage so
+	// trailing offline segments cannot race with setupStorage or overwrite the
+	// new live stream's stream.m3u8 with #EXT-X-ENDLIST.
+	s.transcoderMu.Lock()
+	offline := s.offlineTranscoder
+	s.offlineTranscoder = nil
+	s.transcoderMu.Unlock()
+	if offline != nil {
+		offline.Stop()
+	}
+
 	// Initialize storage before starting the online cleanup ticker so the ticker
 	// never races against a concurrent s.storage swap.
 	if err := s.setupStorage(); err != nil {
@@ -545,10 +556,19 @@ func (s *Service) StreamDisconnected(err error) {
 	s.streamDisconnectedFor(session, err)
 }
 
-// IsStreamBusy reports whether a stream is live or still being torn down. The
-// ingest listeners use it to decide whether a new publisher has to wait.
+// rawStreamConnected reports whether stats.StreamConnected is true without
+// waiting for the public HLS warm-up window.
+func (s *Service) rawStreamConnected() bool {
+	s.statsMu.RLock()
+	defer s.statsMu.RUnlock()
+	return s.stats != nil && s.stats.StreamConnected
+}
+
+// IsStreamBusy reports whether a stream is live (including during the initial
+// HLS warm-up window) or still being torn down. The ingest listeners and admin
+// WebRTC restart paths use it to avoid overlapping a live stream.
 func (s *Service) IsStreamBusy() bool {
-	return s.tearingDown.Load() || s.IsStreamConnected()
+	return s.tearingDown.Load() || s.rawStreamConnected() || s.GetCurrentSession() != nil || s.getTranscoder() != nil
 }
 
 // beginOffline captures the broadcast settings this stream started with and publishes
@@ -569,6 +589,7 @@ func (s *Service) beginOffline() *models.CurrentBroadcast {
 	s.broadcasterEpoch = 0
 	s.stats.LastDisconnectTime = &now
 	s.stats.LastConnectTime = nil
+	s.stats.Viewers = map[string]*models.Viewer{}
 
 	return broadcast
 }

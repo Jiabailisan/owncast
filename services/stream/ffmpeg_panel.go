@@ -5,11 +5,16 @@ import (
 	"github.com/owncast/owncast/services/transcoder"
 )
 
-// setTranscoder replaces the active transcoder under the lock.
+// setTranscoder replaces the active transcoder under the lock, stopping any
+// previously displaced transcoder so two FFmpeg processes cannot run in parallel.
 func (s *Service) setTranscoder(t *transcoder.Transcoder) {
 	s.transcoderMu.Lock()
-	defer s.transcoderMu.Unlock()
+	prev := s.transcoder
 	s.transcoder = t
+	s.transcoderMu.Unlock()
+	if prev != nil && prev != t {
+		prev.Stop()
+	}
 }
 
 // getTranscoder returns the active transcoder, if any.

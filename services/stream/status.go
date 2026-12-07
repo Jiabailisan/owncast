@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"strings"
 	"time"
 
 	"github.com/owncast/owncast/config"
@@ -28,19 +29,38 @@ func (s *Service) GetStatus() models.Status {
 		return models.Status{}
 	}
 
-	// Resolve connectivity before taking statsMu: IsStreamConnected takes the same
-	// read lock, and a recursive read lock deadlocks as soon as a writer queues.
+	// Resolve connectivity and WebRTC viewer count before taking statsMu so we
+	// never nest locks across services.
 	online := s.IsStreamConnected()
+	webrtcViewers := 0
+	if online && s.webRTC != nil {
+		webrtcViewers = s.webRTC.ViewerCount()
+	}
 
 	// The viewer map and the counters are mutated by the metrics ticker and by
 	// every playlist request, so copy all fields under the lock.
 	s.statsMu.RLock()
 	viewerCount := 0
 	if online {
-		viewerCount = len(s.stats.Viewers)
+		if s.webRTC != nil {
+			for _, viewer := range s.stats.Viewers {
+				if !strings.EqualFold(viewer.Protocol, "webrtc") {
+					viewerCount++
+				}
+			}
+			viewerCount += webrtcViewers
+		} else {
+			viewerCount = len(s.stats.Viewers)
+		}
 	}
 	overallMax := s.stats.OverallMaxViewerCount
 	sessionMax := s.stats.SessionMaxViewerCount
+	if viewerCount > sessionMax {
+		sessionMax = viewerCount
+	}
+	if sessionMax > overallMax {
+		overallMax = sessionMax
+	}
 	lastDisconnect := s.stats.LastDisconnectTime
 	lastConnect := s.stats.LastConnectTime
 	s.statsMu.RUnlock()

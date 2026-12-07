@@ -324,11 +324,16 @@ func markLegsRestart(legs []WebRTCMediaLeg) {
 	}
 }
 
-// setIngestTee records the active tee (isolated process model).
+// setIngestTee records the active tee (isolated process model), closing any
+// displaced previous tee so its goroutines and pipes are never leaked.
 func (s *Service) setIngestTee(tee *ingestTee) {
 	s.ingestTeeMu.Lock()
-	defer s.ingestTeeMu.Unlock()
+	prev := s.ingestTee
 	s.ingestTee = tee
+	s.ingestTeeMu.Unlock()
+	if prev != nil && prev != tee {
+		prev.Close()
+	}
 }
 
 // closeIngestTee closes and clears the active tee.

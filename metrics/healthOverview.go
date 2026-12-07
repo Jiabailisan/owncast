@@ -17,7 +17,13 @@ const (
 
 // GetStreamHealthOverview will return the stream health overview.
 func (s *Service) GetStreamHealthOverview() *models.StreamHealthOverview {
-	return s.metrics.streamHealthOverview
+	s.metrics.m.Lock()
+	defer s.metrics.m.Unlock()
+	if s.metrics.streamHealthOverview == nil {
+		return nil
+	}
+	copied := *s.metrics.streamHealthOverview
+	return &copied
 }
 
 func (s *Service) generateStreamHealthOverview() {

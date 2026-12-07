@@ -102,6 +102,7 @@ func (p *stubConfigureWebRTCProvider) OpenMediaLeg(int, uint64) (WebRTCMediaLeg,
 }
 func (p *stubConfigureWebRTCProvider) CloseMediaLeg(int) error       { return nil }
 func (p *stubConfigureWebRTCProvider) DisableVariants(uint64, []int) {}
+func (p *stubConfigureWebRTCProvider) ViewerCount() int              { return 0 }
 func (p *stubConfigureWebRTCProvider) VariantGeneration() uint64     { return 1 }
 
 type failOnReadReader struct{ t *testing.T }

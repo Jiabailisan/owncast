@@ -5,6 +5,7 @@ package metrics
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nakabonne/tstorage"
@@ -116,14 +117,16 @@ type Service struct {
 
 	// Which playback client a viewer's player identifies as, so requests
 	// that player leaves without CMCD data are still measured against
-	// the same client.
-	viewerPlaybackClients map[string]string
+	// the same client. Bounded by maxTrackedPlaybackClients and expired by
+	// lastSeen so a flood of distinct viewer IDs sharing one CMCD sid cannot
+	// grow memory without bound.
+	viewerPlaybackClients map[string]viewerPlaybackMapping
 
 	// Alerting state: whether we've already logged a threshold-exceeded
 	// warning for the given resource (debounced by errorResetDuration).
-	inCPUAlertingState  bool
-	inRAMAlertingState  bool
-	inDiskAlertingState bool
+	inCPUAlertingState  atomic.Bool
+	inRAMAlertingState  atomic.Bool
+	inDiskAlertingState atomic.Bool
 
 	storageMu sync.Mutex
 	stopCh    chan struct{}
@@ -154,7 +157,7 @@ func New(deps Deps) *Service {
 		windowedDownloadDurations:     map[string]float64{},
 		selfReportingClients:          map[string]time.Time{},
 		clientPlayback:                map[string]*ClientPlaybackState{},
-		viewerPlaybackClients:         map[string]string{},
+		viewerPlaybackClients:         map[string]viewerPlaybackMapping{},
 		stopCh:                        make(chan struct{}),
 	}
 }

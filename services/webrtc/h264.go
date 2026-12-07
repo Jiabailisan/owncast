@@ -86,3 +86,45 @@ func writeParameterSet(sps, pps *[]byte, nal []byte) {
 		*pps = append([]byte(nil), nal...)
 	}
 }
+
+// inspectH264Payload performs a single zero-allocation scan over an H.264 RTP
+// payload to detect IDR frames and locate SPS/PPS slices referencing payload.
+// Callers must copy sps/pps if retaining them past the lifetime of payload.
+func inspectH264Payload(payload []byte) (hasIDR bool, sps, pps []byte) {
+	if len(payload) == 0 {
+		return false, nil, nil
+	}
+
+	switch nalType := payload[0] & 0x1f; nalType {
+	case nalTypeSTAPA:
+		for offset := 1; offset+1 < len(payload); {
+			size := int(payload[offset])<<8 | int(payload[offset+1])
+			offset += 2
+			if size <= 0 || offset+size > len(payload) {
+				break
+			}
+			nal := payload[offset : offset+size]
+			offset += size
+			switch nal[0] & 0x1f {
+			case nalTypeIDR:
+				hasIDR = true
+			case nalTypeSPS:
+				sps = nal
+			case nalTypePPS:
+				pps = nal
+			}
+		}
+	case nalTypeFUA:
+		if len(payload) >= 2 && payload[1]&0x80 != 0 && payload[1]&0x1f == nalTypeIDR {
+			hasIDR = true
+		}
+	case nalTypeIDR:
+		hasIDR = true
+	case nalTypeSPS:
+		sps = payload
+	case nalTypePPS:
+		pps = payload
+	}
+
+	return hasIDR, sps, pps
+}

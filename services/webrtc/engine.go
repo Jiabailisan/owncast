@@ -23,7 +23,10 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-const tcpMuxReadBufferSize = 1500
+// tcpMuxReadBufferSize is Pion's per-TCP-connection streamingPacket channel
+// depth (NOT MTU bytes). Keeping it small bounds memory per accepted/probed
+// ICE-TCP connection.
+const tcpMuxReadBufferSize = 32
 
 // engine owns the Pion API object: the SettingEngine (ICE/DTLS transport
 // policy), the MediaEngine (H.264 + Opus only) and the interceptor registry
@@ -167,8 +170,9 @@ func (e *engine) setupMuxes(se *webrtc.SettingEngine, loggerFactory pionlogging.
 			_ = udpConn.SetReadBuffer(4 << 20)
 			_ = udpConn.SetWriteBuffer(8 << 20)
 		}
-		se.SetICEUDPMux(webrtc.NewICEUDPMux(muxLogger, conn))
-		e.closers = append(e.closers, conn)
+		udpMux := webrtc.NewICEUDPMux(muxLogger, conn)
+		se.SetICEUDPMux(udpMux)
+		e.closers = append(e.closers, udpMux)
 	}
 
 	if e.cfg.TCPEnabled {
@@ -177,8 +181,9 @@ func (e *engine) setupMuxes(se *webrtc.SettingEngine, loggerFactory pionlogging.
 		if err != nil {
 			return fmt.Errorf("bind webrtc tcp mux %s: %w", addr, err)
 		}
-		se.SetICETCPMux(webrtc.NewICETCPMux(muxLogger, listener, tcpMuxReadBufferSize))
-		e.closers = append(e.closers, listener)
+		tcpMux := webrtc.NewICETCPMux(muxLogger, listener, tcpMuxReadBufferSize)
+		se.SetICETCPMux(tcpMux)
+		e.closers = append(e.closers, tcpMux)
 	}
 
 	return nil

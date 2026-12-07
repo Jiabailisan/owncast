@@ -68,6 +68,8 @@ type WebRTCProvider interface {
 	// not deliverable, so WHEP cannot hand a viewer a rendition with no media behind
 	// it. Cleanup from an older stream is ignored.
 	DisableVariants(generation uint64, variantIndices []int)
+	// ViewerCount returns the number of active WebRTC viewer sessions.
+	ViewerCount() int
 }
 
 // cloneProtocolOutputSettings deep-copies a ProtocolOutputSettings pointer so

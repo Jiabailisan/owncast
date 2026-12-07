@@ -47,3 +47,8 @@ func (a webRTCStreamAdapter) DisableVariants(generation uint64, variantIndices [
 func (a webRTCStreamAdapter) CloseMediaLeg(variantIndex int) error {
 	return a.service.CloseMediaLeg(variantIndex)
 }
+
+// ViewerCount implements stream.WebRTCProvider.
+func (a webRTCStreamAdapter) ViewerCount() int {
+	return a.service.ViewerCount()
+}

@@ -43,6 +43,7 @@ func (p *planningProvider) OpenMediaLeg(int, uint64) (WebRTCMediaLeg, error) {
 func (p *planningProvider) CloseMediaLeg(int) error       { return nil }
 func (p *planningProvider) VariantGeneration() uint64     { return 1 }
 func (p *planningProvider) DisableVariants(uint64, []int) {}
+func (p *planningProvider) ViewerCount() int              { return 0 }
 
 func (p *planningProvider) calls() (int, int) {
 	p.mu.Lock()

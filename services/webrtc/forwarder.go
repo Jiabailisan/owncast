@@ -1,6 +1,7 @@
 package webrtc
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net"
@@ -184,6 +185,13 @@ type forwarder struct {
 	// syscall round-trip on the hottest path in the forwarder.
 	nextDeadline time.Time
 
+	// Local batching for slidingRateWindow avoids taking w.mu on every single
+	// RTP packet (~1,400/s at 1440p60) by flushing once per 100 ms bucket.
+	rateSlot    int64
+	rateBytes   uint64
+	rateFrames  uint64
+	ratePending bool
+
 	startedAt time.Time
 }
 
@@ -213,10 +221,55 @@ func (f *forwarder) start(wg *sync.WaitGroup) {
 	}()
 }
 
+func (f *forwarder) flushRatePending(now time.Time) {
+	if !f.ratePending {
+		return
+	}
+	f.rates.recordBatch(now, f.rateSlot, f.rateBytes, f.rateFrames)
+	f.rateBytes = 0
+	f.rateFrames = 0
+	f.ratePending = false
+}
+
+func (f *forwarder) recordRate(now time.Time, payloadBytes uint64, frameEnd bool) {
+	slot := now.UnixNano() / int64(rateBucketDuration)
+	if !f.ratePending {
+		f.rateSlot = slot
+		f.ratePending = true
+	} else if slot != f.rateSlot {
+		f.rates.recordBatch(now, f.rateSlot, f.rateBytes, f.rateFrames)
+		f.rateSlot = slot
+		f.rateBytes = 0
+		f.rateFrames = 0
+	}
+	f.rateBytes += payloadBytes
+	if frameEnd {
+		f.rateFrames++
+	}
+}
+
+func (w *slidingRateWindow) recordBatch(now time.Time, slot int64, payloadBytes, frames uint64) {
+	w.mu.Lock()
+	if w.firstAt.IsZero() {
+		w.firstAt = now
+	}
+	idx := int(slot % int64(rateWindowBuckets))
+	if idx < 0 {
+		idx += rateWindowBuckets
+	}
+	if w.buckets[idx].slot != slot {
+		w.buckets[idx] = rateBucket{slot: slot}
+	}
+	w.buckets[idx].payloadBytes += payloadBytes
+	w.buckets[idx].frames += frames
+	w.mu.Unlock()
+}
+
 func (f *forwarder) run() {
 	buf := make([]byte, forwarderReadBuffer)
 	for {
-		if now := time.Now(); now.After(f.nextDeadline) {
+		now := time.Now()
+		if now.After(f.nextDeadline) {
 			if err := f.conn.SetReadDeadline(now.Add(forwarderReadDeadline)); err != nil {
 				return
 			}
@@ -226,11 +279,14 @@ func (f *forwarder) run() {
 		if err != nil {
 			var netErr net.Error
 			if errors.As(err, &netErr) && netErr.Timeout() {
-				f.flushReorderBuffer(time.Now())
+				flushNow := time.Now()
+				f.flushRatePending(flushNow)
+				f.flushReorderBuffer(flushNow)
 
 				continue
 			}
 
+			f.flushRatePending(time.Now())
 			return
 		}
 		f.handleRaw(buf[:n])
@@ -266,13 +322,13 @@ func (f *forwarder) handleRaw(raw []byte) {
 		return
 	}
 	if f.kind == forwarderKindVideo {
-		f.inspectH264(packet.Payload)
+		f.inspectH264(packet.Payload, now)
 		if packet.Marker {
 			f.counters.frames.Add(1)
 		}
-		f.rates.record(now, uint64(len(packet.Payload)), packet.Marker)
+		f.recordRate(now, uint64(len(packet.Payload)), packet.Marker)
 	} else {
-		f.rates.record(now, uint64(len(packet.Payload)), false)
+		f.recordRate(now, uint64(len(packet.Payload)), false)
 	}
 
 	if f.reorder == nil {
@@ -283,7 +339,8 @@ func (f *forwarder) handleRaw(raw []byte) {
 	if f.reorderReset.Swap(false) {
 		f.reorder.reset()
 	}
-	f.emitReady(f.reorder.push(packet, now), false)
+	ready, forced := f.reorder.push(packet, now)
+	f.emitReady(ready, forced)
 }
 
 func (f *forwarder) emitReady(packets []*rtp.Packet, forced bool) {
@@ -334,26 +391,20 @@ func (f *forwarder) markRestart() {
 	f.rates.reset()
 }
 
-func (f *forwarder) inspectH264(payload []byte) {
-	types := h264NALTypes(payload)
-	if len(types) == 0 {
-		return
-	}
-	sps, pps := h264ParameterSets(payload)
-	if len(sps) > 0 {
+func (f *forwarder) inspectH264(payload []byte, now time.Time) {
+	hasIDR, sps, pps := inspectH264Payload(payload)
+	if len(sps) > 0 || len(pps) > 0 {
 		f.spsMu.Lock()
-		f.sps = sps
-		f.spsMu.Unlock()
-	}
-	if len(pps) > 0 {
-		f.spsMu.Lock()
-		f.pps = pps
-		f.spsMu.Unlock()
-	}
-	for _, nalType := range types {
-		if nalType == nalTypeIDR {
-			f.counters.lastIDR.Store(time.Now().UnixNano())
+		if len(sps) > 0 && !bytes.Equal(f.sps, sps) {
+			f.sps = append([]byte(nil), sps...)
 		}
+		if len(pps) > 0 && !bytes.Equal(f.pps, pps) {
+			f.pps = append([]byte(nil), pps...)
+		}
+		f.spsMu.Unlock()
+	}
+	if hasIDR {
+		f.counters.lastIDR.Store(now.UnixNano())
 	}
 }
 

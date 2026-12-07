@@ -58,13 +58,9 @@ func (h *Handlers) HandleHLSRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Players that support CMCD attach their own playback measurements to
-	// media requests; harvest them from every request that carries them.
-	// The CMCD identity, when present, is the client's metrics identity.
+	// media requests; harvest them only after verifying the requested HLS file
+	// exists and the stream is live so 404/offline probes cannot pollute metrics.
 	requestClientID := utils.GenerateClientIDFromRequest(r)
-	cmcdKeys := parseCMCDRequest(r)
-	if cmcdKeys != nil {
-		h.registerCMCDKeys(cmcdClientID(r, cmcdKeys), requestClientID, cmcdKeys)
-	}
 
 	isPlaylist := path.Ext(r.URL.Path) == ".m3u8"
 	if isPlaylist {
@@ -92,8 +88,14 @@ func (h *Handlers) HandleHLSRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Only count the viewer after verifying the requested playlist actually
-	// exists on disk so 404 probes cannot inflate online viewer counts.
+	// Only record viewer/CMCD metrics after verifying the requested file exists
+	// on disk and the stream is live so 404/offline probes cannot inflate viewer
+	// counts or exhaust CMCD tracking maps.
+	if h.stream.IsStreamConnected() {
+		if cmcdKeys := parseCMCDRequest(r); cmcdKeys != nil {
+			h.registerCMCDKeys(cmcdClientID(r, cmcdKeys), requestClientID, cmcdKeys)
+		}
+	}
 	if isPlaylist {
 		viewer := models.GenerateViewerFromRequest(r)
 		if variantIndex, ok := hlsVariantIndexFromPath(relativePath); ok {

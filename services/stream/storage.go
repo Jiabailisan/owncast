@@ -23,8 +23,15 @@ func (s *Service) setupStorage() error {
 
 	s.lifecycleMu.Lock()
 	s.storage = backend
-	s.handler.Storage = backend
 	s.lifecycleMu.Unlock()
+	s.handler.SetStorage(backend)
 
 	return nil
+}
+
+func (s *Service) currentStorage() models.StorageProvider {
+	s.lifecycleMu.Lock()
+	storageBackend := s.storage
+	s.lifecycleMu.Unlock()
+	return storageBackend
 }

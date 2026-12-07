@@ -46,6 +46,11 @@ type StatusSnapshot struct {
 type Service struct {
 	deps Deps
 
+	// lifecycleMu serializes Start, Stop, and applyDeferredRestart so a
+	// concurrent restart cannot overlap mux teardown or WaitGroup/janitor
+	// handoff with a new Start.
+	lifecycleMu sync.Mutex
+
 	mu      sync.RWMutex
 	cfg     models.WebRTCConfig
 	started bool
@@ -64,9 +69,9 @@ type Service struct {
 	// acts on the generation the caller published.
 	variantGeneration uint64
 
-	runCtx context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	runCtx      context.Context
+	cancel      context.CancelFunc
+	janitorDone chan struct{}
 }
 
 // New constructs an idle WebRTC service. Start must be called before the HTTP
@@ -89,6 +94,13 @@ func New(deps Deps) *Service {
 // engine, the mux sockets and the janitor. Restart-service settings apply only
 // on restart: call Stop first, then Start.
 func (s *Service) Start(ctx context.Context) error {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+
+	return s.startLocked(ctx)
+}
+
+func (s *Service) startLocked(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -119,10 +131,11 @@ func (s *Service) Start(ctx context.Context) error {
 	// caller's bounded startup ctx (which applyDeferredRestart and admin restart
 	// cancel via defer immediately after Start returns). Stop() cancels s.cancel.
 	runCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
 	s.runCtx = runCtx
 	s.cancel = cancel
-	s.wg.Add(1)
-	go s.janitor(runCtx)
+	s.janitorDone = done
+	go s.janitor(runCtx, done)
 	s.started = true
 	s.appliedCfg = cfg
 
@@ -144,36 +157,33 @@ func (s *Service) PendingRestartFields() []string {
 }
 
 // applyDeferredRestartIfIdle applies a deferred restart-service change, but only
-// when no viewer is attached: a stream starting is the only safe moment, because
-// no viewer of that stream exists yet and the media legs are about to be created.
+// when no viewer is attached: a stream starting or finishing teardown is the
+// safe moment, because no viewer exists and no active legs are disrupted.
 func (s *Service) applyDeferredRestartIfIdle() {
 	if len(s.PendingRestartFields()) == 0 {
 		return
 	}
 
-	if len(s.sessions.all()) != 0 {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+
+	if len(s.PendingRestartFields()) == 0 {
+		return
+	}
+	if s.sessions.len() != 0 {
 		return
 	}
 
-	s.applyDeferredRestart()
-}
-
-// deferredRestartTimeout bounds the stop/start cycle that applies deferred settings.
-const deferredRestartTimeout = 20 * time.Second
-
-// applyDeferredRestart rebuilds the engine so settings saved while the previous
-// stream was live take effect for the stream that is starting.
-func (s *Service) applyDeferredRestart() {
 	ctx, cancel := context.WithTimeout(context.Background(), deferredRestartTimeout)
 	defer cancel()
 
-	if err := s.Stop(ctx); err != nil {
+	if err := s.stopLocked(ctx); err != nil {
 		log.Warnln("webrtc: could not stop the engine to apply deferred settings:", err)
 
 		return
 	}
 
-	if err := s.Start(ctx); err != nil {
+	if err := s.startLocked(ctx); err != nil {
 		log.Errorln("webrtc: could not restart the engine to apply deferred settings:", err)
 
 		return
@@ -182,9 +192,19 @@ func (s *Service) applyDeferredRestart() {
 	log.Infoln("webrtc: applied the settings that were deferred while a stream was live")
 }
 
+// deferredRestartTimeout bounds the stop/start cycle that applies deferred settings.
+const deferredRestartTimeout = 20 * time.Second
+
 // Stop closes every session and leg, releases the mux sockets and waits for the
 // service goroutines. The context bounds the wait.
 func (s *Service) Stop(ctx context.Context) error {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+
+	return s.stopLocked(ctx)
+}
+
+func (s *Service) stopLocked(ctx context.Context) error {
 	s.mu.Lock()
 	if !s.started {
 		s.mu.Unlock()
@@ -193,10 +213,12 @@ func (s *Service) Stop(ctx context.Context) error {
 	}
 	s.started = false
 	cancel := s.cancel
+	janitorDone := s.janitorDone
 	eng := s.engine
 	s.engine = nil
 	s.cancel = nil
 	s.runCtx = nil
+	s.janitorDone = nil
 	sessions := s.sessions.drain()
 	legs := s.takeLegsLocked()
 	// The published variant set is only valid while media legs feed it. A restart
@@ -227,14 +249,12 @@ func (s *Service) Stop(ctx context.Context) error {
 		eng.close()
 	}
 
-	done := make(chan struct{})
-	go func() {
-		s.wg.Wait()
-		close(done)
-	}()
+	if janitorDone == nil {
+		return nil
+	}
 
 	select {
-	case <-done:
+	case <-janitorDone:
 		return nil
 	case <-ctx.Done():
 		return fmt.Errorf("webrtc stop: %w", ctx.Err())
@@ -287,7 +307,9 @@ func (s *Service) UpdateConfig(cfg models.WebRTCConfig) ([]string, error) {
 // existing viewers stay connected across plan rebuilds. Sessions and media legs
 // attached to a removed or changed variant are closed.
 func (s *Service) SetVariants(variants []models.StreamOutputVariant) (uint64, error) {
-	s.applyDeferredRestartIfIdle()
+	if len(variants) > 0 {
+		s.applyDeferredRestartIfIdle()
+	}
 
 	cfg := s.Config()
 	h264Fmtp, err := canonicalH264Fmtp(cfg.H264Profile, cfg.H264Level)
@@ -349,6 +371,12 @@ func (s *Service) SetVariants(variants []models.StreamOutputVariant) (uint64, er
 		if err := leg.Close(); err != nil {
 			log.Warnf("webrtc: closing media leg for changed variant %d: %v", leg.VariantIndex(), err)
 		}
+	}
+
+	if len(variants) == 0 {
+		// Apply any deferred restart (e.g. disabling WebRTC while live) now that
+		// retired viewer sessions and legs have been torn down.
+		s.applyDeferredRestartIfIdle()
 	}
 
 	return generation, nil
@@ -688,11 +716,20 @@ func (s *Service) IsStarted() bool {
 
 // Snapshot returns the admin Configuration page status block.
 func (s *Service) Snapshot() StatusSnapshot {
-	cfg := s.Config()
+	s.mu.RLock()
+	cfg := s.cfg
+	appliedCfg := s.appliedCfg
+	engineActive := s.started && s.engine != nil
+	s.mu.RUnlock()
+
+	listening := ""
+	if engineActive {
+		listening = listeningAddress(appliedCfg)
+	}
 
 	return StatusSnapshot{
 		Enabled:        cfg.Enabled,
-		Listening:      listeningAddress(cfg),
+		Listening:      listening,
 		ActiveSessions: s.sessions.len(),
 		Capacity:       s.Capacity(),
 		Warnings:       s.Warnings(),
@@ -731,8 +768,8 @@ func (s *Service) mediaLeg(variantIndex int) *MediaLeg {
 
 // janitor expires capacity reservations, prunes the rate limiter, closes idle
 // sessions and periodically samples per-viewer statistics.
-func (s *Service) janitor(ctx context.Context) {
-	defer s.wg.Done()
+func (s *Service) janitor(ctx context.Context, done chan struct{}) {
+	defer close(done)
 
 	ticker := time.NewTicker(janitorInterval)
 	defer ticker.Stop()

@@ -19,10 +19,11 @@ type pendingPacket struct {
 // of order from FFmpeg's loopback socket is emitted in sequence order. It is a
 // single-goroutine value type owned by one forwarder.
 type reorderBuffer struct {
-	hold        time.Duration
-	nextSeq     uint16
-	initialized bool
-	pending     []pendingPacket
+	hold         time.Duration
+	nextSeq      uint16
+	initialized  bool
+	emittedFirst bool
+	pending      []pendingPacket
 }
 
 func newReorderBuffer(hold time.Duration) *reorderBuffer {
@@ -35,30 +36,56 @@ func (b *reorderBuffer) reset() {
 	b.pending = b.pending[:0]
 	b.nextSeq = 0
 	b.initialized = false
+	b.emittedFirst = false
 }
 
 // push buffers a packet and returns the packets that are ready to emit in
-// sequence order.
-func (b *reorderBuffer) push(packet *rtp.Packet, now time.Time) []*rtp.Packet {
+// sequence order, along with whether any packet was force-released after its
+// reorder hold window expired.
+func (b *reorderBuffer) push(packet *rtp.Packet, now time.Time) ([]*rtp.Packet, bool) {
 	clone := *packet
 	clone.Payload = append([]byte(nil), packet.Payload...)
 	if !b.initialized {
 		b.pending = append(b.pending, pendingPacket{packet: &clone, at: now})
 		// Hold the first packet until a neighbour arrives or the window
-		// expires; this is what lets a first-arriving later packet be put
-		// back in order.
+		// expires; an earlier neighbour arriving before the first emission
+		// lowers nextSeq so it can be emitted ahead of this packet.
 		b.nextSeq = clone.SequenceNumber
 		b.initialized = true
+		b.emittedFirst = false
 
-		return nil
+		return nil, false
 	}
-	// A packet whose sequence number is already behind nextSeq arrived after
-	// its slot expired; drop it rather than inserting it into pending where
-	// releaseExpired would pull nextSeq backwards.
-	if int16(clone.SequenceNumber-b.nextSeq) < 0 {
-		return nil
+
+	diff := int16(clone.SequenceNumber - b.nextSeq)
+	// A sequence jump beyond maxSequenceGap indicates an unannounced producer
+	// restart (a fresh random initial sequence number). Flush buffered packets
+	// from the old run and rebase immediately instead of dropping up to 32k
+	// packets behind nextSeq.
+	if diff > maxSequenceGap || diff < -maxSequenceGap {
+		ready := make([]*rtp.Packet, 0, len(b.pending)+1)
+		for _, entry := range b.pending {
+			ready = append(ready, entry.packet)
+		}
+		b.pending = b.pending[:0]
+		ready = append(ready, &clone)
+		b.nextSeq = clone.SequenceNumber + 1
+		b.emittedFirst = true
+		return ready, len(ready) > 1
 	}
-	b.pending = append(b.pending, pendingPacket{packet: &clone, at: now})
+
+	if diff < 0 {
+		if b.emittedFirst {
+			// Packet arrived after its sequence slot was already emitted; drop
+			// it rather than rewinding nextSeq.
+			return nil, false
+		}
+		// Before the first packet has been released, accept an earlier neighbour
+		// within maxSequenceGap and move nextSeq back to it.
+		b.nextSeq = clone.SequenceNumber
+	}
+
+	b.insertSorted(pendingPacket{packet: &clone, at: now})
 
 	ready := b.drain()
 	// A missing packet would otherwise pin the queue until the next read
@@ -68,32 +95,62 @@ func (b *reorderBuffer) push(packet *rtp.Packet, now time.Time) []*rtp.Packet {
 	if forced {
 		ready = append(ready, expired...)
 	}
-	// Bound memory: never hold more than maxPendingPackets; the oldest entries
-	// are already past their deadline and are released above.
+	// Bound memory: never hold more than maxPendingPackets; drop lowest-seq
+	// head entries and advance nextSeq monotonically.
 	if len(b.pending) > maxPendingPackets {
 		drop := len(b.pending) - maxPendingPackets
 		b.pending = b.pending[drop:]
 		if len(b.pending) > 0 {
 			b.nextSeq = b.pending[0].packet.SequenceNumber
+			b.emittedFirst = true
 		}
 	}
 
-	return ready
+	return ready, forced
 }
 
-// releaseExpired emits the head of the queue once it has waited longer than the
-// reorder window, skipping ahead to the next buffered packet.
+// insertSorted keeps b.pending ordered by ascending modular distance from
+// b.nextSeq so drain() and releaseExpired() always pop the lowest sequence
+// number first. Duplicate sequence numbers are ignored.
+func (b *reorderBuffer) insertSorted(item pendingPacket) {
+	dist := uint16(item.packet.SequenceNumber - b.nextSeq)
+	pos := len(b.pending)
+	for i := range b.pending {
+		curDist := uint16(b.pending[i].packet.SequenceNumber - b.nextSeq)
+		if curDist == dist {
+			return
+		}
+		if dist < curDist {
+			pos = i
+			break
+		}
+	}
+	b.pending = append(b.pending, pendingPacket{})
+	copy(b.pending[pos+1:], b.pending[pos:])
+	b.pending[pos] = item
+}
+
+func (b *reorderBuffer) hasExpired(now time.Time) bool {
+	for i := range b.pending {
+		if now.Sub(b.pending[i].at) >= b.hold {
+			return true
+		}
+	}
+	return false
+}
+
+// releaseExpired emits the lowest-sequence buffered packet whenever any packet
+// in the queue has waited longer than the reorder window, then drains any newly
+// contiguous packets in strict sequence order.
 func (b *reorderBuffer) releaseExpired(now time.Time) ([]*rtp.Packet, bool) {
 	var ready []*rtp.Packet
 	forced := false
-	for len(b.pending) > 0 {
+	for len(b.pending) > 0 && b.hasExpired(now) {
 		head := b.pending[0]
-		if now.Sub(head.at) < b.hold {
-			break
-		}
-		ready = append(ready, head.packet)
 		b.pending = b.pending[1:]
+		ready = append(ready, head.packet)
 		b.nextSeq = head.packet.SequenceNumber + 1
+		b.emittedFirst = true
 		forced = true
 		ready = append(ready, b.drain()...)
 	}
@@ -101,27 +158,20 @@ func (b *reorderBuffer) releaseExpired(now time.Time) ([]*rtp.Packet, bool) {
 	return ready, forced
 }
 
-// flush releases packets that have waited longer than the reorder window, in
-// arrival order, then emits any newly contiguous packets.
+// flush releases packets once any buffered entry has waited longer than the
+// reorder window, always emitting in sequence order.
 func (b *reorderBuffer) flush(now time.Time) ([]*rtp.Packet, bool) {
 	return b.releaseExpired(now)
 }
 
 func (b *reorderBuffer) drain() []*rtp.Packet {
 	var ready []*rtp.Packet
-	for {
-		index := -1
-		for i := range b.pending {
-			if b.pending[i].packet.SequenceNumber == b.nextSeq {
-				index = i
-				break
-			}
-		}
-		if index < 0 {
-			return ready
-		}
-		ready = append(ready, b.pending[index].packet)
-		b.pending = append(b.pending[:index], b.pending[index+1:]...)
+	for len(b.pending) > 0 && b.pending[0].packet.SequenceNumber == b.nextSeq {
+		ready = append(ready, b.pending[0].packet)
+		b.pending = b.pending[1:]
 		b.nextSeq++
+		b.emittedFirst = true
 	}
+
+	return ready
 }

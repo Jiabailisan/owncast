@@ -17,7 +17,13 @@ import (
 func testBrowserOffer(t *testing.T) (*webrtc.PeerConnection, string) {
 	t.Helper()
 
-	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	var se webrtc.SettingEngine
+	se.SetIncludeLoopbackCandidate(true)
+	me := &webrtc.MediaEngine{}
+	require.NoError(t, me.RegisterDefaultCodecs())
+	api := webrtc.NewAPI(webrtc.WithSettingEngine(se), webrtc.WithMediaEngine(me))
+
+	pc, err := api.NewPeerConnection(webrtc.Configuration{})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pc.Close() })
 

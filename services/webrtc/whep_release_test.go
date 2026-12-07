@@ -27,7 +27,7 @@ func TestNegotiateReleasesTheConnectionWhenTheOfferIsBad(t *testing.T) {
 
 	svc := &Service{}
 
-	_, err = svc.negotiate(eng, tracks, prunedOffer{sdp: "v=0"})
+	_, err = svc.negotiate(context.Background(), eng, tracks, prunedOffer{sdp: "v=0"})
 	require.Error(t, err)
 
 	eng.mu.Lock()

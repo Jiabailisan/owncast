@@ -24,7 +24,8 @@ func (r *recordingProvider) SetVariants([]models.StreamOutputVariant) (uint64, e
 
 func (r *recordingProvider) OpenMediaLeg(int, uint64) (WebRTCMediaLeg, error) { return nil, nil }
 func (r *recordingProvider) CloseMediaLeg(int) error                          { return nil }
-func (r *recordingProvider) VariantGeneration() uint64                        { return 0 }
+func (r *recordingProvider) VariantGeneration() uint64 { return 0 }
+func (r *recordingProvider) ViewerCount() int          { return 0 }
 
 func (r *recordingProvider) DisableVariants(generation uint64, indices []int) {
 	r.mu.Lock()

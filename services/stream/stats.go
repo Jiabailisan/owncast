@@ -454,6 +454,10 @@ func (s *Service) GetActiveViewers() map[string]models.Viewer {
 	s.statsMu.Lock()
 	defer s.statsMu.Unlock()
 
+	if !s.stats.StreamConnected {
+		return map[string]models.Viewer{}
+	}
+
 	viewers := make(map[string]models.Viewer, len(s.stats.Viewers))
 	for id, viewer := range s.stats.Viewers {
 		viewers[id] = *viewer

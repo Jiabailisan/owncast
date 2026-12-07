@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"sync/atomic"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -28,15 +29,9 @@ func (s *Service) handleCPUAlerting() {
 	}
 
 	avg := recentAverage(s.metrics.CPUUtilizations)
-	if avg > maxCPUAlertingThresholdPCT && !s.inCPUAlertingState {
+	if avg > maxCPUAlertingThresholdPCT && s.inCPUAlertingState.CompareAndSwap(false, true) {
 		log.Warnf(alertingError, "CPU", avg)
-		s.inCPUAlertingState = true
-
-		resetTimer := time.NewTimer(errorResetDuration)
-		go func() {
-			<-resetTimer.C
-			s.inCPUAlertingState = false
-		}()
+		s.scheduleAlertReset(&s.inCPUAlertingState)
 	}
 }
 
@@ -46,15 +41,9 @@ func (s *Service) handleRAMAlerting() {
 	}
 
 	avg := recentAverage(s.metrics.RAMUtilizations)
-	if avg > maxRAMAlertingThresholdPCT && !s.inRAMAlertingState {
+	if avg > maxRAMAlertingThresholdPCT && s.inRAMAlertingState.CompareAndSwap(false, true) {
 		log.Warnf(alertingError, "memory", avg)
-		s.inRAMAlertingState = true
-
-		resetTimer := time.NewTimer(errorResetDuration)
-		go func() {
-			<-resetTimer.C
-			s.inRAMAlertingState = false
-		}()
+		s.scheduleAlertReset(&s.inRAMAlertingState)
 	}
 }
 
@@ -64,17 +53,22 @@ func (s *Service) handleDiskAlerting() {
 	}
 
 	avg := recentAverage(s.metrics.DiskUtilizations)
-
-	if avg > maxDiskAlertingThresholdPCT && !s.inDiskAlertingState {
+	if avg > maxDiskAlertingThresholdPCT && s.inDiskAlertingState.CompareAndSwap(false, true) {
 		log.Warnf(alertingError, "disk", avg)
-		s.inDiskAlertingState = true
-
-		resetTimer := time.NewTimer(errorResetDuration)
-		go func() {
-			<-resetTimer.C
-			s.inDiskAlertingState = false
-		}()
+		s.scheduleAlertReset(&s.inDiskAlertingState)
 	}
+}
+
+func (s *Service) scheduleAlertReset(flag *atomic.Bool) {
+	resetTimer := time.NewTimer(errorResetDuration)
+	go func() {
+		defer resetTimer.Stop()
+		select {
+		case <-resetTimer.C:
+			flag.Store(false)
+		case <-s.stopCh:
+		}
+	}()
 }
 
 func recentAverage(values []TimestampedValue) float64 {

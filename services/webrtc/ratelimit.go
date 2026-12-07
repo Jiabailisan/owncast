@@ -7,7 +7,10 @@ import (
 	"golang.org/x/time/rate"
 )
 
-const limiterIdleTTL = 10 * time.Minute
+const (
+	limiterIdleTTL    = 10 * time.Minute
+	maxLimiterBuckets = 10000
+)
 
 type limiterBucket struct {
 	limiter  *rate.Limiter
@@ -69,6 +72,12 @@ func (l *signalingLimiter) allow(ip string) bool {
 
 	bucket, ok := l.buckets[ip]
 	if !ok {
+		if len(l.buckets) >= maxLimiterBuckets {
+			l.gcLocked(now)
+			if len(l.buckets) >= maxLimiterBuckets {
+				return false
+			}
+		}
 		perSecond := rate.Limit(float64(l.limit) / 60.0)
 		bucket = &limiterBucket{
 			limiter:  rate.NewLimiter(perSecond, l.burst),
