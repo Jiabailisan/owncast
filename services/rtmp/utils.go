@@ -42,8 +42,10 @@ func getAudioCodec(codec interface{}) string {
 	var codecID float64
 	if assertedCodecID, ok := codec.(float64); ok {
 		codecID = assertedCodecID
+	} else if assertedCodec, ok := codec.(string); ok {
+		return assertedCodec
 	} else {
-		return codec.(string)
+		return unknownString
 	}
 
 	switch codecID {
@@ -66,8 +68,10 @@ func getVideoCodec(codec interface{}) string {
 	var codecID float64
 	if assertedCodecID, ok := codec.(float64); ok {
 		codecID = assertedCodecID
+	} else if assertedCodec, ok := codec.(string); ok {
+		return assertedCodec
 	} else {
-		return codec.(string)
+		return unknownString
 	}
 
 	switch codecID {

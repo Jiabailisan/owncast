@@ -189,6 +189,7 @@ func (s *Service) Start(ctx context.Context) error {
 	if !cfg.Enabled {
 		s.state = StateDisabled
 		s.mu.Unlock()
+		s.spawn(func() { s.limits.RunSweeper(serviceCtx) })
 		s.logger.Info("SRT ingest is disabled")
 		return nil
 	}
@@ -197,11 +198,8 @@ func (s *Service) Start(ctx context.Context) error {
 	s.spawn(func() { s.limits.RunSweeper(serviceCtx) })
 
 	if err := s.bindAndServe(serviceCtx, cfg); err != nil {
-		cancel()
-		s.mu.Lock()
-		s.ctx = nil
-		s.cancel = nil
-		s.mu.Unlock()
+		// Keep serviceCtx alive while in StateFailed so a subsequent ApplyConfig
+		// with a corrected port/address can recover without restarting the server.
 		return err
 	}
 
@@ -361,11 +359,11 @@ func (s *Service) applyListenerSettings(currentState State, currentCfg, cfg mode
 		}
 		return false, s.rebindWithRollback(ctx, currentCfg, cfg)
 
-	case currentState == StateRunning && !cfg.Enabled:
+	case (currentState == StateRunning || currentState == StateFailed) && !cfg.Enabled:
 		s.disableListener(cfg)
 		return false, nil
 
-	case currentState == StateDisabled && cfg.Enabled:
+	case (currentState == StateDisabled || currentState == StateFailed) && cfg.Enabled:
 		ctx := s.serviceContext()
 		if ctx == nil {
 			return false, ErrServiceNotRunning
@@ -392,6 +390,7 @@ func (s *Service) disableListener(cfg models.SRTConfig) {
 	s.cfg = cfg
 	s.state = StateDisabled
 	s.boundAddr = ""
+	s.lastError = ""
 	s.mu.Unlock()
 	s.logger.Info("SRT ingest is disabled")
 }

@@ -149,6 +149,7 @@ func (s *Service) handleConn(c *rtmp.Conn, nc net.Conn) {
 		_ = nc.Close()
 		_ = rtmpIn.Close()
 		s.sessions.Release(session)
+		s.clearCurrentSession(session)
 	})
 
 	// The metadata callback belongs to this connection and names its own session: it is
@@ -173,7 +174,11 @@ func (s *Service) handleConn(c *rtmp.Conn, nc net.Conn) {
 		return
 	}
 
-	s.setCurrentSession(session)
+	if !s.publishCurrentSession(session) {
+		_ = nc.Close()
+		_ = rtmpIn.Close()
+		return
+	}
 	session.startStatsSampler()
 	log.Infoln("Inbound stream connected from", nc.RemoteAddr().String())
 
@@ -248,10 +253,22 @@ func (s *Service) Disconnect() {
 	session.Close(errStreamDisconnectedByAdmin)
 }
 
-func (s *Service) setCurrentSession(session *session) {
+func (s *Service) publishCurrentSession(session *session) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if session == nil || session.IsClosed() || s.sessions.Current() != session {
+		return false
+	}
 	s.currentSession = session
+	return true
+}
+
+func (s *Service) clearCurrentSession(session *session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.currentSession == session {
+		s.currentSession = nil
+	}
 }
 
 func (s *Service) currentSessionOrNil() *session {

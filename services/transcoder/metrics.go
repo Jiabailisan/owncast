@@ -122,8 +122,10 @@ func (m *processMetrics) handleProgressLine(line string) {
 // processSampler samples CPU/RSS (and GPU when an NVENC encoder is active)
 // while the ffmpeg process runs. Stop waits for the sampler goroutine.
 type processSampler struct {
-	stop chan struct{}
-	done sync.WaitGroup
+	ctx    context.Context
+	cancel context.CancelFunc
+	stop   chan struct{}
+	done   sync.WaitGroup
 }
 
 // startProcessSampler starts the CPU/RSS/GPU sampler for a just-started ffmpeg
@@ -131,7 +133,12 @@ type processSampler struct {
 // NVENC uses nvidia-smi; other hardware encoders have no portable in-process
 // query and stay N/A.
 func (t *Transcoder) startProcessSampler(pid int) *processSampler {
-	sampler := &processSampler{stop: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	sampler := &processSampler{
+		ctx:    ctx,
+		cancel: cancel,
+		stop:   make(chan struct{}),
+	}
 	encoderName := ""
 	if t.codec != nil {
 		encoderName = t.codec.Name()
@@ -147,6 +154,9 @@ func (t *Transcoder) startProcessSampler(pid int) *processSampler {
 
 // Stop terminates sampling and waits for the goroutine to exit.
 func (s *processSampler) Stop() {
+	if s.cancel != nil {
+		s.cancel()
+	}
 	close(s.stop)
 	s.done.Wait()
 }
@@ -212,7 +222,11 @@ func (s *processSampler) sampleCPU(pid int, metrics *processMetrics) {
 // FFmpeg child's per-process memory from the compute-apps query (matched by
 // PID). Missing nvidia-smi/GPU or a failed query leaves the values N/A.
 func (s *processSampler) sampleGPU(pid int, metrics *processMetrics) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	parent := s.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
 
 	output, err := exec.CommandContext(ctx, nvidiaSMICommand,

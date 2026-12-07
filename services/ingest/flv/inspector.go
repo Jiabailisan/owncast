@@ -144,9 +144,10 @@ func timeDeltaMs(a, b uint32) int64 {
 
 // Inspector consumes RTMP FLV tags and publishes the source properties.
 type Inspector struct {
-	mu    sync.Mutex
-	probe mpegts.H264Probe
-	info  Info
+	mu             sync.Mutex
+	probe          mpegts.H264Probe
+	info           Info
+	naluLengthSize int
 
 	videoRate rateTracker
 	audioRate rateTracker
@@ -263,6 +264,7 @@ func (i *Inspector) parseAVCConfigurationRecord(record []byte) {
 	if i.info.Level == "" {
 		i.info.Level = formatLevel(record[3])
 	}
+	i.naluLengthSize = int(record[4]&0x03) + 1
 
 	offset := 5
 	numSPS := int(record[offset] & 0x1f)
@@ -278,22 +280,38 @@ func (i *Inspector) parseAVCConfigurationRecord(record []byte) {
 	}
 }
 
-// feedAVCCNALUs feeds every length-prefixed NAL unit of an AVC access unit. A
-// payload that does not parse as length-prefixed is retried as Annex-B, so a
-// publisher that sends start codes inside FLV is still inspected.
+// feedAVCCNALUs feeds every length-prefixed NAL unit of an AVC access unit.
+// Exact AVCC framing is validated first so 256-511 byte AVCC NALUs (whose
+// 4-byte length prefix begins with 00 00 01 XX) are never mistaken for Annex-B
+// start codes. Payloads that do not match exact AVCC framing fall back to
+// Annex-B inspection.
 func (i *Inspector) feedAVCCNALUs(payload []byte) {
-	if hasAnnexBStartCode(payload) {
-		i.feedAnnexB(payload)
-
+	lengthSize := i.naluLengthSize
+	if lengthSize < 1 || lengthSize > 4 {
+		lengthSize = 4
+	}
+	if validAVCCFraming(payload, lengthSize) {
+		offset := 0
+		for offset+lengthSize <= len(payload) {
+			length := readBigEndianUint(payload[offset : offset+lengthSize])
+			offset += lengthSize
+			i.probe.FeedNAL(payload[offset : offset+length])
+			offset += length
+		}
 		return
 	}
 
+	if hasAnnexBStartCode(payload) {
+		i.feedAnnexB(payload)
+		return
+	}
+
+	// Best-effort partial AVCC walk for truncated packets before falling back.
 	offset := 0
 	fed := 0
-	for offset+4 <= len(payload) {
-		length := int(payload[offset])<<24 | int(payload[offset+1])<<16 |
-			int(payload[offset+2])<<8 | int(payload[offset+3])
-		offset += 4
+	for offset+lengthSize <= len(payload) {
+		length := readBigEndianUint(payload[offset : offset+lengthSize])
+		offset += lengthSize
 		if length <= 0 || offset+length > len(payload) {
 			break
 		}
@@ -305,6 +323,32 @@ func (i *Inspector) feedAVCCNALUs(payload []byte) {
 		return
 	}
 	i.feedAnnexB(payload)
+}
+
+func validAVCCFraming(payload []byte, lengthSize int) bool {
+	if len(payload) <= lengthSize {
+		return false
+	}
+	offset := 0
+	count := 0
+	for offset+lengthSize <= len(payload) {
+		length := readBigEndianUint(payload[offset : offset+lengthSize])
+		offset += lengthSize
+		if length <= 0 || offset+length > len(payload) {
+			return false
+		}
+		offset += length
+		count++
+	}
+	return count > 0 && offset == len(payload)
+}
+
+func readBigEndianUint(b []byte) int {
+	v := 0
+	for _, x := range b {
+		v = (v << 8) | int(x)
+	}
+	return v
 }
 
 // hasAnnexBStartCode reports whether the payload begins with a start code, which

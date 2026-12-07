@@ -527,10 +527,27 @@ func TestSRTReadBufferCompactsChunksWithoutDraining(t *testing.T) {
 	}
 
 	buf.mu.Lock()
-	head := buf.head
-	length := len(buf.chunks)
+	bufCap := len(buf.buf)
+	buffered := buf.buffered
 	buf.mu.Unlock()
-	if length == 0 || head >= 256 || length > 300 {
-		t.Fatalf("chunks failed to compact while non-empty: head=%d len=%d", head, length)
+	if buffered == 0 || bufCap > srtReadBufferInitialBytes {
+		t.Fatalf("ring buffer failed to stay bounded while non-empty: buffered=%d cap=%d", buffered, bufCap)
+	}
+}
+
+func TestSRTSessionReaderImplementsCloserAndOpusDisplayName(t *testing.T) {
+	s := newBoundTestSession(&fakeConn{readErr: io.EOF}, nil)
+	closer, ok := s.Reader().(io.Closer)
+	if !ok {
+		t.Fatal("srt session.Reader() must implement io.Closer")
+	}
+	if err := closer.Close(); err != nil {
+		t.Fatalf("Reader.Close() returned %v", err)
+	}
+	if !s.IsClosed() {
+		t.Fatal("Reader.Close() did not close session")
+	}
+	if got := audioCodecDisplayName("opus"); got != "Opus" {
+		t.Fatalf("audioCodecDisplayName(opus) = %q, want Opus", got)
 	}
 }

@@ -29,6 +29,9 @@ const (
 	// srtDrainScratchSize is the reusable buffer passed to gosrt.Conn.Read by
 	// the session's async drain goroutine.
 	srtDrainScratchSize = 32 * 1024
+	// srtReadBufferInitialBytes is the steady-state ring buffer capacity before
+	// temporary burst growth (up to srtReadBufferMaxBytes).
+	srtReadBufferInitialBytes = 64 * 1024
 )
 
 // session is the SRT implementation of ingest.Session. It embeds the shared
@@ -163,9 +166,24 @@ func (s *session) publishActive(publish func()) bool {
 	return true
 }
 
+// sessionReader adapts *session to io.ReadCloser so transcoder.releaseStdinCopy
+// can unblock a parked Read immediately when FFmpeg exits unexpectedly.
+type sessionReader struct {
+	session *session
+}
+
+func (r sessionReader) Read(p []byte) (int, error) {
+	return r.session.Read(p)
+}
+
+func (r sessionReader) Close() error {
+	r.session.Close(ErrStreamEnded)
+	return nil
+}
+
 // Reader implements ingest.Session.
 func (s *session) Reader() io.Reader {
-	return s
+	return sessionReader{session: s}
 }
 
 // Read implements io.Reader over the SRT connection via a bounded async drain
@@ -218,24 +236,25 @@ func (s *session) onPayloadRead(data []byte) {
 	s.publishSourceInfoIfDecided()
 }
 
-// srtReadBuffer continuously drains a gosrt.Conn into a bounded FIFO of exact-
-// sized payload chunks so consumer pauses cannot overflow gosrt's small
-// non-blocking readQueue.
+// srtReadBuffer continuously drains a gosrt.Conn into a bounded growable byte
+// ring buffer so consumer pauses cannot overflow gosrt's small non-blocking
+// readQueue, while avoiding per-packet heap allocations on the steady-state hot
+// path.
 type srtReadBuffer struct {
 	conn     gosrt.Conn
 	maxBytes int
 	onRead   func([]byte)
 
-	mu         sync.Mutex
-	notEmpty   *sync.Cond
-	notFull    *sync.Cond
-	chunks     [][]byte
-	head       int
-	headOffset int
-	buffered   int
-	readErr    error
-	closed     bool
-	done       chan struct{}
+	closedAtomic atomic.Bool
+	mu           sync.Mutex
+	notEmpty     *sync.Cond
+	notFull      *sync.Cond
+	buf          []byte
+	rIdx         int
+	buffered     int
+	readErr      error
+	closed       bool
+	done         chan struct{}
 }
 
 func newSRTReadBuffer(conn gosrt.Conn, maxBytes int, onRead func([]byte)) *srtReadBuffer {
@@ -264,11 +283,34 @@ func (b *srtReadBuffer) start() {
 	go b.drainLoop()
 }
 
-func (b *srtReadBuffer) isClosed() bool {
-	b.mu.Lock()
-	closed := b.closed
-	b.mu.Unlock()
-	return closed
+func (b *srtReadBuffer) ensureCapacityLocked(need int) {
+	required := b.buffered + need
+	if required <= len(b.buf) {
+		return
+	}
+	newCap := len(b.buf)
+	if newCap == 0 {
+		newCap = srtReadBufferInitialBytes
+	}
+	for newCap < required {
+		newCap *= 2
+	}
+	if newCap > b.maxBytes {
+		newCap = b.maxBytes
+	}
+	next := make([]byte, newCap)
+	if b.buffered > 0 {
+		first := len(b.buf) - b.rIdx
+		if first > b.buffered {
+			first = b.buffered
+		}
+		copy(next, b.buf[b.rIdx:b.rIdx+first])
+		if b.buffered > first {
+			copy(next[first:], b.buf[:b.buffered-first])
+		}
+	}
+	b.buf = next
+	b.rIdx = 0
 }
 
 func (b *srtReadBuffer) drainLoop() {
@@ -276,31 +318,47 @@ func (b *srtReadBuffer) drainLoop() {
 
 	scratch := make([]byte, srtDrainScratchSize)
 	for {
-		if b.isClosed() {
+		if b.closedAtomic.Load() {
 			return
 		}
 		n, err := b.conn.Read(scratch)
 		if n > 0 {
-			if b.isClosed() {
+			if b.closedAtomic.Load() {
 				return
 			}
 			if b.onRead != nil {
 				b.onRead(scratch[:n])
 			}
-			chunk := make([]byte, n)
-			copy(chunk, scratch[:n])
 
+			src := scratch[:n]
 			b.mu.Lock()
-			for b.buffered >= b.maxBytes && !b.closed {
-				b.notFull.Wait()
+			for len(src) > 0 {
+				for b.buffered >= b.maxBytes && !b.closed {
+					b.notFull.Wait()
+				}
+				if b.closed {
+					b.mu.Unlock()
+					return
+				}
+				space := b.maxBytes - b.buffered
+				chunk := src
+				if len(chunk) > space {
+					chunk = src[:space]
+				}
+				b.ensureCapacityLocked(len(chunk))
+				wIdx := (b.rIdx + b.buffered) % len(b.buf)
+				first := len(b.buf) - wIdx
+				if first > len(chunk) {
+					first = len(chunk)
+				}
+				copy(b.buf[wIdx:wIdx+first], chunk[:first])
+				if len(chunk) > first {
+					copy(b.buf[:len(chunk)-first], chunk[first:])
+				}
+				b.buffered += len(chunk)
+				src = src[len(chunk):]
+				b.notEmpty.Signal()
 			}
-			if b.closed {
-				b.mu.Unlock()
-				return
-			}
-			b.chunks = append(b.chunks, chunk)
-			b.buffered += n
-			b.notEmpty.Signal()
 			b.mu.Unlock()
 		}
 		if err != nil {
@@ -315,43 +373,41 @@ func (b *srtReadBuffer) drainLoop() {
 
 func (b *srtReadBuffer) read(dst []byte) (int, error) {
 	b.mu.Lock()
-	for b.head == len(b.chunks) && b.readErr == nil && !b.closed {
+	for b.buffered == 0 && b.readErr == nil && !b.closed {
 		b.notEmpty.Wait()
 	}
 	if b.closed {
 		b.mu.Unlock()
 		return 0, io.EOF
 	}
-	if b.head < len(b.chunks) {
+	if b.buffered > 0 {
 		if len(dst) == 0 {
 			b.mu.Unlock()
 			return 0, nil
 		}
-		head := b.chunks[b.head]
-		copied := copy(dst, head[b.headOffset:])
-		b.headOffset += copied
-		b.buffered -= copied
-		if b.headOffset >= len(head) {
-			b.chunks[b.head] = nil
-			b.head++
-			b.headOffset = 0
-			if b.head == len(b.chunks) {
-				b.head = 0
-				if cap(b.chunks) > 256 {
-					b.chunks = nil
-				} else {
-					b.chunks = b.chunks[:0]
-				}
-			} else if b.head >= 256 && b.head*2 >= len(b.chunks) {
-				remaining := copy(b.chunks, b.chunks[b.head:])
-				clear(b.chunks[remaining:])
-				b.chunks = b.chunks[:remaining]
-				b.head = 0
+		toCopy := len(dst)
+		if toCopy > b.buffered {
+			toCopy = b.buffered
+		}
+		first := len(b.buf) - b.rIdx
+		if first > toCopy {
+			first = toCopy
+		}
+		copy(dst[:first], b.buf[b.rIdx:b.rIdx+first])
+		if toCopy > first {
+			copy(dst[first:toCopy], b.buf[:toCopy-first])
+		}
+		b.rIdx = (b.rIdx + toCopy) % len(b.buf)
+		b.buffered -= toCopy
+		if b.buffered == 0 {
+			b.rIdx = 0
+			if len(b.buf) > srtReadBufferInitialBytes {
+				b.buf = nil
 			}
 		}
 		b.notFull.Signal()
 		b.mu.Unlock()
-		return copied, nil
+		return toCopy, nil
 	}
 	err := b.readErr
 	b.mu.Unlock()
@@ -362,12 +418,12 @@ func (b *srtReadBuffer) read(dst []byte) (int, error) {
 }
 
 func (b *srtReadBuffer) close() {
+	b.closedAtomic.Store(true)
 	b.mu.Lock()
 	if !b.closed {
 		b.closed = true
-		b.chunks = nil
-		b.head = 0
-		b.headOffset = 0
+		b.buf = nil
+		b.rIdx = 0
 		b.buffered = 0
 		b.notEmpty.Broadcast()
 		b.notFull.Broadcast()
@@ -624,6 +680,8 @@ func audioCodecDisplayName(codec string) string {
 		return "AC-3"
 	case "eac3":
 		return "E-AC-3"
+	case "opus":
+		return "Opus"
 	default:
 		return ""
 	}

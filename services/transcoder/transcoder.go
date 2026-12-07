@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -301,6 +302,8 @@ func (t *Transcoder) Start(shouldLog bool) {
 		return
 	}
 
+	var stdoutR, stdoutW, stderrR, stderrW *os.File
+
 	// failStart closes everything created for this launch before reporting the
 	// failure, so a start error cannot leak a pipe or a callback.
 	failStart := func(err error, message string) {
@@ -308,22 +311,31 @@ func (t *Transcoder) Start(shouldLog bool) {
 		if stdinPipe != nil {
 			_ = stdinPipe.Close()
 		}
+		for _, f := range []*os.File{stdoutR, stdoutW, stderrR, stderrW} {
+			if f != nil {
+				_ = f.Close()
+			}
+		}
 		t.finishWithError(err)
 	}
 
-	stdout, err := cmd.StdoutPipe()
+	var err error
+	stdoutR, stdoutW, err = os.Pipe()
 	if err != nil {
 		failStart(err, "transcoder: unable to capture ffmpeg progress output:")
 
 		return
 	}
 
-	stderr, err := cmd.StderrPipe()
+	stderrR, stderrW, err = os.Pipe()
 	if err != nil {
 		failStart(err, "transcoder: unable to capture ffmpeg stderr:")
 
 		return
 	}
+
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
 
 	// cmd is published only after Start: Stop reads cmd.Process, and exec writes it
 	// while starting the child, so publishing early is a data race on that field.
@@ -333,6 +345,10 @@ func (t *Transcoder) Start(shouldLog bool) {
 
 		return
 	}
+	// Close the parent's copies of the write ends immediately so stdoutR/stderrR
+	// observe EOF as soon as ffmpeg exits, without os/exec.Wait racing readers.
+	_ = stdoutW.Close()
+	_ = stderrW.Close()
 
 	t.publishProcess(cmd)
 
@@ -353,7 +369,7 @@ func (t *Transcoder) Start(shouldLog bool) {
 	pipeWG.Add(2)
 	go func() {
 		defer pipeWG.Done()
-		metrics.consumeProgress(stdout)
+		metrics.consumeProgress(stdoutR)
 	}()
 
 	transcoderLog := logging.GetTranscoderLogWriter(t.cfg.LogDirectory)
@@ -363,7 +379,7 @@ func (t *Transcoder) Start(shouldLog bool) {
 	go func() {
 		defer pipeWG.Done()
 		var classifier transcoderLogClassifier
-		scanner := bufio.NewScanner(stderr)
+		scanner := bufio.NewScanner(stderrR)
 		// Allow up to 1 MiB stderr lines (e.g. verbose publisher metadata) and
 		// always drain the pipe if the scanner stops early so ffmpeg can never
 		// deadlock writing to a full stderr pipe.
@@ -380,7 +396,7 @@ func (t *Transcoder) Start(shouldLog bool) {
 		}
 		if scanErr := scanner.Err(); scanErr != nil {
 			log.WithError(scanErr).Warn("transcoder stderr scanner stopped; draining remaining output")
-			_, _ = io.Copy(io.Discard, stderr)
+			_, _ = io.Copy(io.Discard, stderrR)
 		}
 	}()
 
@@ -395,23 +411,29 @@ func (t *Transcoder) Start(shouldLog bool) {
 	// stops a running child through os.Process but never through a raw PGID.
 	t.disarmSignalPath(cmd, observeErr == nil)
 
-	// When waitid observed the child exit (the normal path), drain stdout/stderr
-	// pipes briefly before cmd.Wait() closes them so final FFmpeg crash diagnostics
-	// are not truncated. Bounded by a short timeout so a grandchild inheriting fds
-	// can never stall reaping; skipped when observeErr != nil because the child
-	// may still be running until Stop() kills it.
-	if observeErr == nil {
-		pipesDrained := make(chan struct{})
-		go func() {
-			pipeWG.Wait()
-			close(pipesDrained)
-		}()
-		select {
-		case <-pipesDrained:
-		case <-time.After(2 * time.Second):
-		}
-	}
 	err = cmd.Wait()
+
+	// Drain stdout/stderr pipes after Wait (which does not close os.Pipe read
+	// ends) so final FFmpeg diagnostics and sawEmptyInputEOF are always observed
+	// before recordStopped, even when observeExitHook fails. Bound the drain so
+	// a grandchild inheriting FDs cannot stall teardown indefinitely.
+	pipesDrained := make(chan struct{})
+	go func() {
+		pipeWG.Wait()
+		close(pipesDrained)
+	}()
+	drainTimer := time.NewTimer(2 * time.Second)
+	select {
+	case <-pipesDrained:
+		drainTimer.Stop()
+	case <-drainTimer.C:
+		_ = stdoutR.Close()
+		_ = stderrR.Close()
+		<-pipesDrained
+	}
+	_ = stdoutR.Close()
+	_ = stderrR.Close()
+
 	sampler.Stop()
 
 	// Retire the reference under the lock that guards signalling: from here on Stop
@@ -476,9 +498,11 @@ func (t *Transcoder) getFlags() *execInfo {
 		hlsOptionFlags = append(hlsOptionFlags, "append_list")
 	}
 
+	t.state.mu.Lock()
 	if t.segmentIdentifier == "" {
 		t.segmentIdentifier = shortid.MustGenerate()
 	}
+	t.state.mu.Unlock()
 
 	hlsEventString := make([]string, 0, 2)
 	if t.isEvent {
@@ -698,6 +722,7 @@ func NewTranscoder(cfg *config.Config, configRepository models.EngineConfig) *Tr
 	transcoder.cfg = cfg
 	transcoder.configRepository = configRepository
 	transcoder.ffmpegPath = ffmpegPath
+	transcoder.segmentIdentifier = shortid.MustGenerate()
 	transcoder.internalListenerPort = cfg.InternalHLSListenerPort
 	transcoder.internalListenerHost = cfg.InternalHLSListenerHost
 
@@ -962,8 +987,10 @@ func (t *Transcoder) reconcileCudaScaleCompatibility() {
 		t.codec = &NvencCodec{cudaScale: false}
 		return
 	}
-	prof := strings.ToLower(strings.TrimSpace(t.sourceVideoProfile))
-	if t.sourceVideoCodec == "h264" && (strings.Contains(prof, "10") || strings.Contains(prof, "422") || strings.Contains(prof, "444")) {
+	prof := strings.NewReplacer(":", "", "-", "", "_", "", " ", "").Replace(strings.ToLower(strings.TrimSpace(t.sourceVideoProfile)))
+	if (t.sourceVideoCodec == "h264" || t.sourceVideoCodec == "") &&
+		(strings.Contains(prof, "10") && (t.sourceVideoCodec == "h264" || strings.Contains(prof, "high10")) ||
+			strings.Contains(prof, "422") || strings.Contains(prof, "444")) {
 		t.codec = &NvencCodec{cudaScale: false}
 		return
 	}
@@ -1146,7 +1173,9 @@ func (t *Transcoder) SetOutputPath(output string) {
 
 // SetIdentifier enables appending a unique identifier to segment file name.
 func (t *Transcoder) SetIdentifier(output string) {
+	t.state.mu.Lock()
 	t.segmentIdentifier = output
+	t.state.mu.Unlock()
 }
 
 // SetInternalHTTPPort will set the port to be used for internal communication.

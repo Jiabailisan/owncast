@@ -126,8 +126,13 @@ func (i *Inspector) Write(p []byte) (int, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
-	i.carry = append(i.carry, p...)
-	buf := i.carry
+	var buf []byte
+	if len(i.carry) == 0 {
+		buf = p
+	} else {
+		i.carry = append(i.carry, p...)
+		buf = i.carry
+	}
 	consumed := 0
 	for len(buf)-consumed >= tsPacketSize {
 		// Resynchronise on the next packet boundary if needed.
@@ -151,7 +156,11 @@ func (i *Inspector) Write(p []byte) (int, error) {
 		consumed += tsPacketSize
 	}
 
-	i.carry = append(i.carry[:0], buf[consumed:]...)
+	if consumed < len(buf) {
+		i.carry = append(i.carry[:0], buf[consumed:]...)
+	} else if len(i.carry) > 0 {
+		i.carry = i.carry[:0]
+	}
 	return len(p), nil
 }
 

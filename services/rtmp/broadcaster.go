@@ -13,6 +13,7 @@ func (s *Service) setCurrentBroadcasterInfo(session *session, t flvio.Tag, remot
 	data, err := getInboundDetailsFromMetadata(t.DebugFields())
 	if err != nil {
 		log.Traceln("Unable to parse inbound broadcaster details:", err)
+		return
 	}
 
 	startedAt := time.Now()

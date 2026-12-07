@@ -411,6 +411,11 @@ func (t *Transcoder) writeMasterPlaylist() {
 		}
 	}
 
+	sharedVariants := make(map[int]bool, len(t.variants))
+	for _, variantIndex := range t.sharedPlan() {
+		sharedVariants[variantIndex] = true
+	}
+
 	for _, variant := range t.variants {
 		// HLS requires BANDWIDTH to be the peak, and players pick with it, so the
 		// declared value follows the encoder ceiling rather than the average.
@@ -455,7 +460,9 @@ func (t *Transcoder) writeMasterPlaylist() {
 		} else if variant.isVideoPassthrough && t.sourceFPS > 0 {
 			attributes = append(attributes, "FRAME-RATE="+strconv.Itoa(int(math.Round(t.sourceFPS))))
 		}
-		attributes = append(attributes, "CODECS=\""+t.masterPlaylistCodecs(variant)+"\"")
+		if codecs := t.masterPlaylistCodecs(variant, sharedVariants[variant.index]); codecs != "" {
+			attributes = append(attributes, "CODECS=\""+codecs+"\"")
+		}
 		builder.WriteString("#EXT-X-STREAM-INF:" + strings.Join(attributes, ",") + "\n")
 		builder.WriteString(strconv.Itoa(variant.index) + "/stream.m3u8\n")
 	}
@@ -486,10 +493,20 @@ const (
 // configured encoder profile and level, so a High or Baseline stream is not
 // advertised as Main 3.1. With "auto" the level is derived from the variant's
 // resolution and frame rate, which is what hardware encoders pick.
-func (t *Transcoder) masterPlaylistCodecs(variant HLSVariant) string {
+func (t *Transcoder) masterPlaylistCodecs(variant HLSVariant, sharedEncode bool) string {
+	if variant.isVideoPassthrough && t.sourceVideoCodec != "" && t.sourceVideoCodec != "h264" {
+		// Non-H.264 passthrough (e.g. HEVC) cannot be declared with an avc1
+		// codec string without causing MSE rejection; omit CODECS so players
+		// probe the actual bitstream.
+		return ""
+	}
 	profile := strings.ToLower(strings.TrimSpace(t.sharedH264Profile))
 	if variant.isVideoPassthrough && strings.TrimSpace(t.sourceVideoProfile) != "" {
 		profile = strings.ToLower(strings.TrimSpace(t.sourceVideoProfile))
+	} else if !variant.isVideoPassthrough && !sharedEncode {
+		if _, isX264 := t.codec.(*Libx264Codec); isX264 {
+			profile = h264ProfileHigh
+		}
 	}
 	profileHex := h264ProfileHexMain
 	switch profile {

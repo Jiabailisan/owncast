@@ -134,22 +134,19 @@ func isSecretArgValue(argv []string, index int) bool {
 	if index == 0 {
 		return false
 	}
-	previous := strings.ToLower(argv[index-1])
-	if strings.HasPrefix(previous, "-") && strings.ContainsAny(previous, "=:") {
-		return false
-	}
-	if strings.Contains(previous, "passphrase") || strings.Contains(previous, "password") ||
-		strings.Contains(previous, "secret") || strings.Contains(previous, "token") ||
-		strings.Contains(previous, "credential") {
-		return true
-	}
-	value := strings.ToLower(argv[index])
+	value := strings.TrimLeft(strings.ToLower(argv[index]), "-")
 	for _, prefix := range []string{"passphrase=", "password=", "secret=", "token=", "credential="} {
 		if strings.HasPrefix(value, prefix) {
 			return true
 		}
 	}
-	return false
+	previous := strings.ToLower(argv[index-1])
+	if strings.HasPrefix(previous, "-") && strings.Contains(previous, "=") {
+		return false
+	}
+	return strings.Contains(previous, "passphrase") || strings.Contains(previous, "password") ||
+		strings.Contains(previous, "secret") || strings.Contains(previous, "token") ||
+		strings.Contains(previous, "credential")
 }
 
 func containsSecret(arg string, secrets []string) bool {

@@ -247,7 +247,7 @@ func (s *session) mergeDetails(info flv.Info) models.InboundStreamDetails {
 		AudioProfile:    info.AudioProfile,
 		AudioSampleRate: info.AudioSampleRate,
 		AudioChannels:   info.AudioChannels,
-		VideoOnly:       declared.VideoOnly,
+		VideoOnly:       info.AudioCodec == "" && declared.VideoOnly,
 	}
 
 	details.Width = info.Width
