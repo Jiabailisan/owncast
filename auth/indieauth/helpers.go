@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/url"
 	"strings"
 	"time"
@@ -121,7 +122,7 @@ func getAuthEndpointFromURL(urlstring string) (*url.URL, error) {
 	}
 	defer r.Body.Close()
 
-	scrapedHTMLDocument, err := html.Parse(r.Body)
+	scrapedHTMLDocument, err := html.Parse(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to parse html at remote auth host")
 	}
@@ -154,7 +155,15 @@ func getAuthEndpointFromURL(urlstring string) (*url.URL, error) {
 				u.Host = htmlDocScrapeURL.Host
 			}
 
-			return successorIndieAuthEndpoint(u), nil
+			u = successorIndieAuthEndpoint(u)
+			if u.Scheme != schemeHTTPS || u.Host == "" {
+				return nil, errors.New("authorization endpoint must use https with a host")
+			}
+			if utils.IsHostnameInternal(u.Hostname()) {
+				return nil, errors.New("unable to use provided authorization endpoint host")
+			}
+
+			return u, nil
 		}
 	}
 

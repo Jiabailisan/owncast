@@ -156,9 +156,10 @@ func openFrontendFile(root *os.Root, relativePath string) (*os.File, os.FileInfo
 }
 
 // serveFrontendFile writes one custom frontend file with a content type derived
-// from its extension.
-func serveFrontendFile(w http.ResponseWriter, r *http.Request, name string, info os.FileInfo, file *os.File) {
-	contentType := mime.TypeByExtension(filepath.Ext(name))
+// from the resolved file's extension (using info.Name() so directory routes
+// resolved to index.html are served as text/html instead of octet-stream).
+func serveFrontendFile(w http.ResponseWriter, r *http.Request, _ string, info os.FileInfo, file *os.File) {
+	contentType := mime.TypeByExtension(filepath.Ext(info.Name()))
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}

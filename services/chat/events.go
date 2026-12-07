@@ -33,7 +33,9 @@ func (s *Service) userNameChanged(eventData chatClientEvent) {
 
 	// Check if the sanitized name is empty or just whitespace
 	if strings.TrimSpace(proposedUsername) == "" {
-		log.Debugln(logSanitize(eventData.client.User.DisplayName), "attempted to change name to empty or whitespace-only name")
+		if user := eventData.client.GetUser(); user != nil {
+			log.Debugln(logSanitize(user.DisplayName), "attempted to change name to empty or whitespace-only name")
+		}
 		message := "Display name cannot be empty or contain only whitespace."
 		s.sendActionToClient(eventData.client, message)
 
@@ -45,7 +47,9 @@ func (s *Service) userNameChanged(eventData chatClientEvent) {
 
 	if blockedName, forbidden := ForbiddenUsername(proposedUsername, blocklist); forbidden {
 		// Denied.
-		log.Debugln(logSanitize(eventData.client.User.DisplayName), "blocked from changing name to", logSanitize(proposedUsername), "due to blocked name", blockedName)
+		if user := eventData.client.GetUser(); user != nil {
+			log.Debugln(logSanitize(user.DisplayName), "blocked from changing name to", logSanitize(proposedUsername), "due to blocked name", blockedName)
+		}
 		message := fmt.Sprintf("You cannot change your name to **%s**.", proposedUsername)
 		s.sendActionToClient(eventData.client, message)
 
@@ -197,7 +201,7 @@ func (s *Service) userMessageSent(eventData chatClientEvent) {
 	s.webhooks.SendChatEvent(&event)
 	s.chatMessagesSentCounter.Inc()
 	s.chatMessageRepository.SaveUserMessage(event)
-	eventData.client.MessageCount++
+	eventData.client.IncrementMessageCount()
 }
 
 func logSanitize(userValue string) string {

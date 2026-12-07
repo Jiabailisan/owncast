@@ -1728,11 +1728,11 @@ func wireChatReadHostFns(env *plugins.HostEnv, deps Deps) {
 				ConnectedAt:  c.ConnectedAt.UTC().Format(time.RFC3339Nano),
 				UserAgent:    c.UserAgent,
 				IPAddress:    c.IPAddress,
-				MessageCount: c.MessageCount,
+				MessageCount: c.GetMessageCount(),
 			}
-			if c.User != nil {
-				hc.UserID = c.User.ID
-				hc.DisplayName = c.User.DisplayName
+			if user := c.GetUser(); user != nil {
+				hc.UserID = user.ID
+				hc.DisplayName = user.DisplayName
 			}
 			out = append(out, hc)
 		}

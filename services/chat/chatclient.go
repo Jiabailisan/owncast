@@ -179,6 +179,18 @@ func (c *Client) SetGeo(g *geoip.GeoDetails) {
 	c.mu.Unlock()
 }
 
+func (c *Client) GetMessageCount() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.MessageCount
+}
+
+func (c *Client) IncrementMessageCount() {
+	c.mu.Lock()
+	c.MessageCount++
+	c.mu.Unlock()
+}
+
 func (c *Client) writePump() {
 	ticker := time.NewTicker(pingPeriod)
 	c.mu.RLock()

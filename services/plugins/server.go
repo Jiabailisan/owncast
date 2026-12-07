@@ -638,22 +638,36 @@ func writePluginHTTPResponse(w http.ResponseWriter, out []byte, injectStyles boo
 		if !isAllowedResponseHeader(k) {
 			continue
 		}
+		if strings.EqualFold(k, "set-cookie") {
+			if isReservedHostCookie(v) {
+				continue
+			}
+			// Use Add (not Set) so host-minted cookies already attached to
+			// w.Header() (such as owncast_admin_session from RequireAdminAuth)
+			// are preserved alongside safe plugin cookies.
+			w.Header().Add("Set-Cookie", v)
+			continue
+		}
 		w.Header().Set(k, v)
 	}
-	// Core owns the gate session cookie. ALWAYS drop any plugin-supplied value
-	// for it — set-cookie is an allowed response header, so a plugin without
-	// auth.gate could otherwise overwrite a viewer's valid owncast_session with
-	// garbage and log them out. Then set the host-minted cookies (grant/clear)
-	// the plugin asked for via owncast.auth.grantSession / endSession (an empty
-	// slice for any plugin that didn't, which is the common case).
-	stripSetCookie(w.Header(), SessionCookieName)
-	stripSetCookie(w.Header(), "owncast_admin_session")
-	stripSetCookie(w.Header(), "owncast_chat_token")
+	// Core owns the gate session cookie: emit host-minted cookies (grant/clear)
+	// the plugin asked for via owncast.auth.grantSession / endSession.
 	for _, c := range sessionCookies {
 		http.SetCookie(w, c)
 	}
 	w.WriteHeader(resp.Status)
 	_, _ = w.Write(body)
+}
+
+func isReservedHostCookie(setCookieValue string) bool {
+	cookieName, _, ok := strings.Cut(setCookieValue, "=")
+	if !ok {
+		return false
+	}
+	name := strings.TrimSpace(cookieName)
+	return strings.EqualFold(name, SessionCookieName) ||
+		strings.EqualFold(name, "owncast_admin_session") ||
+		strings.EqualFold(name, "owncast_chat_token")
 }
 
 // resolvePluginBody decodes the response body from either the text or base64

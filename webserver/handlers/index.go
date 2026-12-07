@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -29,7 +30,8 @@ import (
 // directory instead of the embedded bundle; /admin, /api, /hls, /ws, /webrtc,
 // federation and /.well-known are registered separately and keep working.
 func (h *Handlers) IndexHandler(w http.ResponseWriter, r *http.Request) {
-	isAdminPath := strings.HasPrefix(r.URL.Path, "/admin")
+	cleanedPath := path.Clean("/" + strings.TrimPrefix(r.URL.Path, "/"))
+	isAdminPath := cleanedPath == "/admin" || strings.HasPrefix(cleanedPath, "/admin/")
 	if !isAdminPath {
 		middleware.EnableCors(w)
 	}

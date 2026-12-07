@@ -208,8 +208,9 @@ func validateAppearancePath(path, label string) (string, error) {
 	return resolved, nil
 }
 
-// isInsidePrivateDataDirectory reports whether path is the data directory or
-// inside it (database, HLS output, logs, temp files, backups).
+// isInsidePrivateDataDirectory reports whether path overlaps Owncast's private
+// data directory in either direction: inside data/ OR an ancestor directory
+// that contains data/ (database, HLS output, logs, temp files, backups).
 func isInsidePrivateDataDirectory(path string) bool {
 	dataDir, err := filepath.Abs(config.DataDirectory)
 	if err != nil {
@@ -220,9 +221,14 @@ func isInsidePrivateDataDirectory(path string) bool {
 		resolvedDataDir = dataDir
 	}
 
-	relative, err := filepath.Rel(resolvedDataDir, path)
-	if err != nil {
-		return false
+	sep := string(filepath.Separator)
+	isSameOrWithin := func(parent, child string) bool {
+		rel, relErr := filepath.Rel(parent, child)
+		if relErr != nil {
+			return false
+		}
+		return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+sep))
 	}
-	return relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))
+
+	return isSameOrWithin(resolvedDataDir, path) || isSameOrWithin(path, resolvedDataDir)
 }

@@ -126,3 +126,32 @@ func TestUpdateWebRTCConfigReportsRestartAndRestoreFailures(t *testing.T) {
 		t.Fatalf("saved signaling rate limit = %d, want the previous value %d", got, before.SignalingRateLimit)
 	}
 }
+
+func TestUpdateWebRTCConfigRejectsOutOfRangePortAndSupportsTURNAuthSwitch(t *testing.T) {
+	repository := isolatedRepository(t)
+	admin := &Admin{configRepository: repository, cfg: &config.Config{}}
+
+	// Invalid udpPort (< 1024) must be rejected with 400 rather than silently
+	// defaulted to 8189 and returning 200.
+	badReq := httptest.NewRequest(http.MethodPut, "/api/admin/config/webrtc", strings.NewReader(`{"udpPort":900}`))
+	badRec := httptest.NewRecorder()
+	admin.UpdateWebRTCConfig(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid udpPort status = %d, want 400 (body %s)", badRec.Code, badRec.Body.String())
+	}
+
+	// Merge TURN entry: first static username+credential, then switch to
+	// staticSecret while clearing username to "".
+	existing := []models.TURNServer{{
+		URL:        "turn:turn.example.com:3478",
+		Username:   "alice",
+		Credential: "old-pass",
+	}}
+	merged, err := mergeTURNServers(existing, []byte(`[{"url":"turn:turn.example.com:3478","username":"","staticSecret":"rest-secret"}]`))
+	if err != nil {
+		t.Fatalf("mergeTURNServers error: %v", err)
+	}
+	if len(merged) != 1 || merged[0].Username != "" || merged[0].Credential != "" || merged[0].StaticSecret != "rest-secret" {
+		t.Fatalf("unexpected merged TURN server: %+v", merged)
+	}
+}

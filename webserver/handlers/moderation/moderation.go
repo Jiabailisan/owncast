@@ -72,7 +72,7 @@ func (h *Handler) GetUserDetails(w http.ResponseWriter, r *http.Request) {
 	for i, c := range c {
 		client := connectedClient{
 			Id:           c.Id,
-			MessageCount: c.MessageCount,
+			MessageCount: c.GetMessageCount(),
 			UserAgent:    c.UserAgent,
 			ConnectedAt:  c.ConnectedAt,
 		}

@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strings"
 	"time"
 
@@ -111,8 +112,18 @@ func exemptLogoRoutes(r *http.Request, _ string, _ AuthGateSettings) bool {
 // admin SPA (/admin/*) and the admin API (/api/admin/*); the latter often
 // authenticates via the admin session cookie rather than an Authorization
 // header, so the self-credentialed rule alone would miss it.
+// cleanGatePath canonicalizes r.URL.Path so percent-encoded dot segments
+// (e.g. /plugins/<gate>/%2e%2e/<other-plugin>) cannot match an exempted prefix
+// while downstream handlers clean the path into a gated route.
+func cleanGatePath(raw string) string {
+	if raw == "" {
+		return "/"
+	}
+	return path.Clean("/" + raw)
+}
+
 func exemptAdminRoutes(r *http.Request, _ string, _ AuthGateSettings) bool {
-	p := r.URL.Path
+	p := cleanGatePath(r.URL.Path)
 	return p == "/admin" || strings.HasPrefix(p, "/admin/") ||
 		p == "/api/admin" || strings.HasPrefix(p, "/api/admin/")
 }
@@ -125,8 +136,9 @@ func exemptActiveGatePluginRoutes(r *http.Request, gateSlug string, _ AuthGateSe
 	if gateSlug == "" {
 		return false
 	}
+	p := cleanGatePath(r.URL.Path)
 	base := "/plugins/" + gateSlug
-	return r.URL.Path == base || strings.HasPrefix(r.URL.Path, base+"/")
+	return p == base || strings.HasPrefix(p, base+"/")
 }
 
 // exemptExternalAPIRoutes: the external-API (third-party token) routes under
@@ -143,7 +155,7 @@ func exemptActiveGatePluginRoutes(r *http.Request, gateSlug string, _ AuthGateSe
 // live video. Gating is opt-out: a credential a route never checks must never
 // be a bypass on that route.
 func exemptExternalAPIRoutes(r *http.Request, _ string, _ AuthGateSettings) bool {
-	return strings.HasPrefix(r.URL.Path, externalAPIPrefix)
+	return strings.HasPrefix(cleanGatePath(r.URL.Path), externalAPIPrefix)
 }
 
 // exemptDirectoryAPI keeps the Owncast Directory protocol reachable. The
@@ -152,18 +164,19 @@ func exemptExternalAPIRoutes(r *http.Request, _ string, _ AuthGateSettings) bool
 // operator blocks public stream status the directory is disabled outright and
 // the YP handler itself answers 404, which is why this rule is unconditional.
 func exemptDirectoryAPI(r *http.Request, _ string, _ AuthGateSettings) bool {
-	return r.URL.Path == "/api/yp"
+	return cleanGatePath(r.URL.Path) == "/api/yp"
 }
 
 // exemptFederationRoutes keeps the public ActivityPub protocol surface
 // reachable. These endpoints authenticate signed activities themselves and
 // enforce federation and privacy settings in their handlers.
 func exemptFederationRoutes(r *http.Request, _ string, _ AuthGateSettings) bool {
-	if strings.HasPrefix(r.URL.Path, "/federation/") {
+	p := cleanGatePath(r.URL.Path)
+	if strings.HasPrefix(p, "/federation/") {
 		return true
 	}
 
-	switch r.URL.Path {
+	switch p {
 	case "/.well-known/webfinger",
 		"/.well-known/host-meta",
 		"/.well-known/nodeinfo",
@@ -184,14 +197,14 @@ func exemptFederationRoutes(r *http.Request, _ string, _ AuthGateSettings) bool 
 // provider and a custom video serving endpoint the media never passes through
 // this middleware and cannot be gated here at all.
 func exemptThirdPartyPlayerRoutes(r *http.Request, _ string, settings AuthGateSettings) bool {
-	return !settings.protectsStream() && strings.HasPrefix(r.URL.Path, "/hls/")
+	return !settings.protectsStream() && strings.HasPrefix(cleanGatePath(r.URL.Path), "/hls/")
 }
 
 // exemptStreamStatus keeps the public stream-status endpoint reachable so
 // uptime monitors and "is it live" tooling keep working behind a gate. It is
 // disabled only by the most restrictive access mode.
 func exemptStreamStatus(r *http.Request, _ string, settings AuthGateSettings) bool {
-	return !settings.blocksStreamStatusRequests() && r.URL.Path == "/api/status"
+	return !settings.blocksStreamStatusRequests() && cleanGatePath(r.URL.Path) == "/api/status"
 }
 
 // gateExemptionFor returns the name of the first exemption that applies, or ""
@@ -268,7 +281,8 @@ func (h *Host) AuthGateMiddleware() func(http.Handler) http.Handler {
 // endpoints. WHEP clients are fetch/XHR based and cannot follow a login
 // redirect; the viewer frontend falls back to HLS on a 403.
 func isWebRTCRequestPath(r *http.Request) bool {
-	return r.URL.Path == "/webrtc" || strings.HasPrefix(r.URL.Path, "/webrtc/")
+	p := cleanGatePath(r.URL.Path)
+	return p == "/webrtc" || strings.HasPrefix(p, "/webrtc/")
 }
 
 // writeWebRTCAuthGateDenied answers a gated WebRTC request with the JSON error

@@ -169,17 +169,42 @@ func interleaveAddressFamilies(addresses []net.IPAddr) []net.IPAddr {
 	return interleaved
 }
 
-func newOutboundHTTPClient(allowInternal bool) *http.Client {
-	transport := GetHTTPTransportWithTLS(&http.Transport{
-		DialContext:         newRestrictedDialer(allowInternal).DialContext,
-		ForceAttemptHTTP2:   true,
-		MaxIdleConns:        20,
-		MaxIdleConnsPerHost: 2,
-		IdleConnTimeout:     10 * time.Second,
-	})
+var (
+	publicOutboundTransportOnce   sync.Once
+	publicOutboundTransport       *http.Transport
+	internalOutboundTransportOnce sync.Once
+	internalOutboundTransport     *http.Transport
+)
 
+func sharedOutboundTransport(allowInternal bool) *http.Transport {
+	if allowInternal {
+		internalOutboundTransportOnce.Do(func() {
+			internalOutboundTransport = GetHTTPTransportWithTLS(&http.Transport{
+				DialContext:         newRestrictedDialer(true).DialContext,
+				ForceAttemptHTTP2:   true,
+				MaxIdleConns:        64,
+				MaxIdleConnsPerHost: 8,
+				IdleConnTimeout:     30 * time.Second,
+			})
+		})
+		return internalOutboundTransport
+	}
+
+	publicOutboundTransportOnce.Do(func() {
+		publicOutboundTransport = GetHTTPTransportWithTLS(&http.Transport{
+			DialContext:         newRestrictedDialer(false).DialContext,
+			ForceAttemptHTTP2:   true,
+			MaxIdleConns:        64,
+			MaxIdleConnsPerHost: 8,
+			IdleConnTimeout:     30 * time.Second,
+		})
+	})
+	return publicOutboundTransport
+}
+
+func newOutboundHTTPClient(allowInternal bool) *http.Client {
 	return &http.Client{
-		Transport:     transport,
+		Transport:     sharedOutboundTransport(allowInternal),
 		Timeout:       8 * time.Second,
 		CheckRedirect: outboundRedirectPolicy(allowInternal),
 	}

@@ -65,6 +65,8 @@ type ValidationContext struct {
 	WebServerPort int
 	// RTMPPort is the configured RTMP ingest port (0 = unknown/skip).
 	RTMPPort int
+	// RTMPSPort is the configured RTMPS (TLS) ingest port (0 = disabled/skip).
+	RTMPSPort int
 	// SRT is the current SRT configuration, for WebRTC collision checks.
 	SRT *models.SRTConfig
 	// WebRTC is the current WebRTC configuration, for SRT collision checks.
@@ -284,6 +286,7 @@ func validateWebRTCNetworkPorts(errs *FieldErrors, config models.WebRTCConfig, c
 	addPortCollision(errs, "udpPort", config.UDPPort, srtPort, "SRT")
 	addPortCollision(errs, "tcpPort", config.TCPPort, ctx.WebServerPort, "web server")
 	addPortCollision(errs, "tcpPort", config.TCPPort, ctx.RTMPPort, "RTMP")
+	addPortCollision(errs, "tcpPort", config.TCPPort, ctx.RTMPSPort, "RTMPS")
 	// The reserved range only exists in "range" mode; in the default mux mode the
 	// engine binds a single port and the min/max values are never used, so a port
 	// inside them cannot collide.

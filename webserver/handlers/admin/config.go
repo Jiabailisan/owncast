@@ -617,14 +617,18 @@ func (a *Admin) SetRTMPServerPort(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+	a.liveConfigMu.Lock()
+	defer a.liveConfigMu.Unlock()
+
 	// A port the process cannot bind kills it at startup, so refuse the ports the
-	// other listeners already own instead of persisting an unbootable value.
+	// other TCP listeners already own instead of persisting an unbootable value.
+	// UDP listeners (SRT, WebRTC UDP) use a separate transport namespace.
 	rtmpsPort := configRepository.GetRTMPSPortNumber()
+	webrtcConfig := configRepository.GetWebRTCConfig()
 	if typedValue == float64(configRepository.GetHTTPPortNumber()) ||
 		(rtmpsPort > 0 && typedValue == float64(rtmpsPort)) ||
-		typedValue == float64(configRepository.GetSRTConfig().Port) ||
-		typedValue == float64(configRepository.GetWebRTCConfig().UDPPort) {
-		webutils.BadRequestHandler(w, errors.New("port is already used by another listener"))
+		(webrtcConfig.TCPEnabled && typedValue == float64(webrtcConfig.TCPPort)) {
+		webutils.BadRequestHandler(w, errors.New("port is already used by another TCP listener"))
 
 		return
 	}
@@ -685,7 +689,10 @@ func (a *Admin) SetRTMPSServerPort(w http.ResponseWriter, r *http.Request) {
 
 	configRepository := a.configRepository
 	if port > 0 {
-		if port == configRepository.GetHTTPPortNumber() || port == configRepository.GetRTMPPortNumber() {
+		webrtcConfig := configRepository.GetWebRTCConfig()
+		if port == configRepository.GetHTTPPortNumber() ||
+			port == configRepository.GetRTMPPortNumber() ||
+			(webrtcConfig.TCPEnabled && port == webrtcConfig.TCPPort) {
 			webutils.BadRequestHandler(w, errors.New("port is already used by another TCP listener"))
 			return
 		}

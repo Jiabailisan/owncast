@@ -57,7 +57,7 @@ func (h *Handler) StartAuthFlow(u models.User, w http.ResponseWriter, r *http.Re
 	}
 
 	var authRequest request
-	p, err := io.ReadAll(r.Body)
+	p, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
 	if err != nil {
 		webutils.WriteSimpleResponse(w, false, err.Error())
 		return
@@ -101,11 +101,20 @@ func requestOrigin(r *http.Request) string {
 		return ""
 	}
 
+	// Only derive origin from proxy headers or Host when arriving via a trusted
+	// proxy or direct TLS; otherwise return "" so IndieAuth falls back to the
+	// admin-configured ServerURL and untrusted Host/X-Forwarded-Proto headers
+	// cannot poison callback URIs.
+	trustedProxy := utils.IsTrustedProxyPeer(r.RemoteAddr)
+	if !trustedProxy && r.TLS == nil {
+		return ""
+	}
+
 	scheme := "https"
-	if proto := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))); proto == "http" || proto == "https" {
-		scheme = proto
-	} else if r.TLS == nil && r.URL.Scheme == "http" {
-		scheme = "http"
+	if trustedProxy {
+		if proto := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))); proto == "http" || proto == "https" {
+			scheme = proto
+		}
 	}
 
 	return scheme + "://" + host

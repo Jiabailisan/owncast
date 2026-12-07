@@ -219,7 +219,11 @@ func mergeSRTConfig(current models.SRTConfig, body []byte) (models.SRTConfig, er
 		current.Passphrase = value
 	}
 
-	return settings.WithSRTDefaults(current), nil
+	if current.AllowedCIDRs == nil {
+		current.AllowedCIDRs = []string{}
+	}
+
+	return current, nil
 }
 
 // mergeWebRTCConfig applies a partial JSON update onto the current
@@ -258,20 +262,41 @@ func mergeWebRTCConfig(current models.WebRTCConfig, body []byte) (models.WebRTCC
 		current.TURNServers = merged
 	}
 
-	return settings.WithWebRTCDefaults(current), nil
+	if current.PublicIPs == nil {
+		current.PublicIPs = []string{}
+	}
+	if current.STUNServers == nil {
+		current.STUNServers = []string{}
+	}
+	if current.TURNServers == nil {
+		current.TURNServers = []models.TURNServer{}
+	}
+	if current.AllowedOrigins == nil {
+		current.AllowedOrigins = []string{}
+	}
+	if current.InterfaceAllow == nil {
+		current.InterfaceAllow = []string{}
+	}
+	if current.InterfaceDeny == nil {
+		current.InterfaceDeny = []string{}
+	}
+
+	return current, nil
 }
 
-// turnServerUpdate is the write shape of one TURN entry: secrets are pointers
-// so an omitted secret is distinguishable from an explicit empty string.
+// turnServerUpdate is the write shape of one TURN entry: optional fields are
+// pointers so an omitted field is distinguishable from an explicit empty string.
 type turnServerUpdate struct {
 	URL          string  `json:"url"`
-	Username     string  `json:"username"`
+	Username     *string `json:"username"`
 	Credential   *string `json:"credential"`
 	StaticSecret *string `json:"staticSecret"`
 }
 
 // mergeTURNServers merges the updated list with the stored list, carrying over
-// omitted secrets from the entry with the same URL.
+// omitted fields from the entry with the same URL. Switching from static
+// credential to staticSecret (or vice versa) clears the opposite stored secret
+// unless both are explicitly provided.
 func mergeTURNServers(current []models.TURNServer, raw json.RawMessage) ([]models.TURNServer, error) {
 	var updates []turnServerUpdate
 	if err := json.Unmarshal(raw, &updates); err != nil {
@@ -279,12 +304,12 @@ func mergeTURNServers(current []models.TURNServer, raw json.RawMessage) ([]model
 	}
 	merged := make([]models.TURNServer, 0, len(updates))
 	for _, update := range updates {
-		server := models.TURNServer{URL: update.URL, Username: update.Username}
+		server := models.TURNServer{URL: update.URL}
 		for _, existing := range current {
 			if existing.URL != update.URL {
 				continue
 			}
-			if server.Username == "" {
+			if update.Username == nil {
 				server.Username = existing.Username
 			}
 			if update.Credential == nil {
@@ -295,11 +320,20 @@ func mergeTURNServers(current []models.TURNServer, raw json.RawMessage) ([]model
 			}
 			break
 		}
+		if update.Username != nil {
+			server.Username = *update.Username
+		}
 		if update.Credential != nil {
 			server.Credential = *update.Credential
+			if *update.Credential != "" && update.StaticSecret == nil {
+				server.StaticSecret = ""
+			}
 		}
 		if update.StaticSecret != nil {
 			server.StaticSecret = *update.StaticSecret
+			if *update.StaticSecret != "" && update.Credential == nil {
+				server.Credential = ""
+			}
 		}
 		merged = append(merged, server)
 	}
@@ -312,6 +346,7 @@ func (a *Admin) validationContext(srtConfig *models.SRTConfig, webrtcConfig *mod
 	context := settings.ValidationContext{
 		WebServerPort: a.cfg.WebServerPort,
 		RTMPPort:      a.configRepository.GetRTMPPortNumber(),
+		RTMPSPort:     a.configRepository.GetRTMPSPortNumber(),
 	}
 	if srtConfig != nil {
 		context.SRT = srtConfig
@@ -917,12 +952,14 @@ func (a *Admin) probeConfiguredPorts(target string) []portProbe {
 	}
 
 	webrtcConfig := a.configRepository.GetWebRTCConfig()
-	ports = append(ports, portProbe{
-		Protocol: portProtocolUDP,
-		Port:     webrtcConfig.UDPPort,
-		Available: probeUDPPort(webrtcConfig.BindAddress, webrtcConfig.UDPPort) ||
-			a.portOwnedByRunningServices(portProtocolUDP, webrtcConfig.UDPPort),
-	})
+	if webrtcConfig.UDPMode != "range" {
+		ports = append(ports, portProbe{
+			Protocol: portProtocolUDP,
+			Port:     webrtcConfig.UDPPort,
+			Available: probeUDPPort(webrtcConfig.BindAddress, webrtcConfig.UDPPort) ||
+				a.portOwnedByRunningServices(portProtocolUDP, webrtcConfig.UDPPort),
+		})
+	}
 	if webrtcConfig.TCPEnabled {
 		ports = append(ports, portProbe{
 			Protocol: portProtocolTCP,

@@ -99,7 +99,11 @@ func (s *Service) GetClientsForUser(userID string) ([]*Client, error) {
 	clients := map[string][]*Client{}
 
 	for _, client := range s.clients {
-		clients[client.User.ID] = append(clients[client.User.ID], client)
+		user := client.GetUser()
+		if user == nil {
+			continue
+		}
+		clients[user.ID] = append(clients[user.ID], client)
 	}
 
 	if _, exists := clients[userID]; !exists {

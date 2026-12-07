@@ -53,8 +53,8 @@ func GetIPAddressFromRequest(req *http.Request) string {
 			}
 		}
 
-		if forwarded := req.Header.Get("X-Forwarded-For"); policy.forwardedFor && forwarded != "" {
-			if hop := clientHopFromChain(forwarded); hop != "" {
+		if forwardedValues := req.Header.Values("X-Forwarded-For"); policy.forwardedFor && len(forwardedValues) > 0 {
+			if hop := clientHopFromChain(strings.Join(forwardedValues, ",")); hop != "" {
 				return hop
 			}
 		}
@@ -87,7 +87,9 @@ func clientHopFromChain(forwarded string) string {
 	for index := len(hops) - 1; index >= 0; index-- {
 		hop := strings.TrimSpace(hops[index])
 		if net.ParseIP(hop) == nil {
-			continue
+			// Fail closed on an unparseable hop from the right so a proxy token
+			// like "unknown" cannot cause traversal left into client-forged IPs.
+			return ""
 		}
 
 		// Skip the proxies we already know; the first address past them is the
@@ -112,6 +114,12 @@ func hostOnly(address string) string {
 	}
 
 	return address
+}
+
+// IsTrustedProxyPeer reports whether remoteAddr belongs to a trusted proxy peer
+// (local host or configured OWNCAST_TRUSTED_PROXIES).
+func IsTrustedProxyPeer(remoteAddr string) bool {
+	return peerIsTrusted(NormalizeIP(hostOnly(remoteAddr)))
 }
 
 // isTrustedProxyPeer reports whether the peer is a local address, which means a

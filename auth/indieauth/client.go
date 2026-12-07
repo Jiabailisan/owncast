@@ -92,7 +92,7 @@ func (s *Service) HandleCallbackCode(code, state string) (*Request, *Response, e
 		return nil, nil, err
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(res.Body)
+	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 	if err != nil {
 		return nil, nil, err
 	}

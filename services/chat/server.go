@@ -201,9 +201,13 @@ func (s *Service) Addclient(conn *websocket.Conn, user *models.User, accessToken
 }
 
 func (s *Service) sendUserJoinedMessage(c *Client) {
+	user := c.GetUser()
+	if user == nil {
+		return
+	}
 	userJoinedEvent := events.UserJoinedEvent{}
 	userJoinedEvent.SetDefaults()
-	userJoinedEvent.User = c.User
+	userJoinedEvent.User = user
 	userJoinedEvent.ClientID = c.Id
 
 	// Only broadcast the visible join message when join/part messages are
@@ -233,8 +237,13 @@ func (s *Service) handleClientDisconnected(c *Client) {
 	log.Debugln("Deleting", c.Id)
 	delete(s.clients, c.Id)
 
+	disconnectedUser := c.GetUser()
+	if disconnectedUser == nil {
+		return
+	}
+
 	for _, client := range s.clients {
-		if client.User.ID == c.User.ID {
+		if other := client.GetUser(); other != nil && other.ID == disconnectedUser.ID {
 			// This user is still connected to chat with another client.
 			return
 		}
@@ -244,15 +253,20 @@ func (s *Service) handleClientDisconnected(c *Client) {
 }
 
 func (s *Service) scheduleUserPartedMessage(c *Client) {
+	user := c.GetUser()
+	if user == nil {
+		return
+	}
+	userID := user.ID
 	pending := &pendingUserPart{}
 
 	s.userPartedTimersMu.Lock()
-	if existing, ok := s.userPartedTimers[c.User.ID]; ok {
+	if existing, ok := s.userPartedTimers[userID]; ok {
 		existing.timer.Stop()
 	}
-	s.userPartedTimers[c.User.ID] = pending
+	s.userPartedTimers[userID] = pending
 	pending.timer = time.AfterFunc(10*time.Second, func() {
-		s.sendUserPartedMessage(c, pending)
+		s.sendUserPartedMessage(c, userID, pending)
 	})
 	s.userPartedTimersMu.Unlock()
 }
@@ -271,19 +285,23 @@ func (s *Service) cancelUserPartedMessage(userID string) bool {
 	return true
 }
 
-func (s *Service) sendUserPartedMessage(c *Client, pending *pendingUserPart) {
+func (s *Service) sendUserPartedMessage(c *Client, userID string, pending *pendingUserPart) {
 	s.userPartedTimersMu.Lock()
-	current, ok := s.userPartedTimers[c.User.ID]
+	current, ok := s.userPartedTimers[userID]
 	if !ok || current != pending {
 		s.userPartedTimersMu.Unlock()
 		return
 	}
-	delete(s.userPartedTimers, c.User.ID)
+	delete(s.userPartedTimers, userID)
 	s.userPartedTimersMu.Unlock()
 
+	user := c.GetUser()
+	if user == nil {
+		return
+	}
 	userPartEvent := events.UserPartEvent{}
 	userPartEvent.SetDefaults()
-	userPartEvent.User = c.User
+	userPartEvent.User = user
 	userPartEvent.ClientID = c.Id
 
 	// If part messages are disabled.
@@ -427,7 +445,9 @@ func (s *Service) Send(payload events.EventPayload, client *Client) {
 // DisconnectClients will forcefully disconnect all clients belonging to a user by ID.
 func (s *Service) DisconnectClients(clients []*Client) {
 	for _, client := range clients {
-		log.Traceln("Disconnecting client", client.User.ID, "owned by", client.User.DisplayName)
+		if user := client.GetUser(); user != nil {
+			log.Traceln("Disconnecting client", user.ID, "owned by", user.DisplayName)
+		}
 
 		go func(client *Client) {
 			event := events.UserDisabledEvent{}

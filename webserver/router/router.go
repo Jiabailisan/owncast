@@ -22,6 +22,18 @@ import (
 
 const pluginUploadReadTimeout = 5 * time.Minute
 
+func rejectDotSegmentPaths(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, segment := range strings.Split(r.URL.Path, "/") {
+			if segment == ".." {
+				http.Error(w, "invalid path", http.StatusBadRequest)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func withPluginUploadReadTimeout(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/admin/plugins" {
@@ -55,6 +67,10 @@ func StartWithContext(ctx context.Context, cfg *config.Config, enableVerboseLogg
 		r.Use(chiMW.RequestLogger(&chiMW.DefaultLogFormatter{Logger: log.StandardLogger(), NoColor: true}))
 	}
 	r.Use(chiMW.Recoverer)
+	// Reject percent-encoded or raw ".." segments before route matching and
+	// auth middleware so prefix-matched routes (/admin/*, /plugins/*) cannot be
+	// bypassed by traversal paths that http.FileServer or plugins later clean.
+	r.Use(rejectDotSegmentPaths)
 
 	// Viewer-authentication gate (from a plugin holding auth.gate). Mounted
 	// ahead of every route so an unauthenticated visitor can't reach the page,
