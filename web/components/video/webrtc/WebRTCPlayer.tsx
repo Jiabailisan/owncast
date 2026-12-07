@@ -131,6 +131,7 @@ export const WebRTCPlayer: FC<WebRTCPlayerProps> = ({
   const sessionRef = useRef<WHEPSessionHandle | null>(null);
   const statsRef = useRef<WebRTCStatsBeacon | null>(null);
   const mutedByAutoplayRef = useRef(false);
+  const suppressVolumePersistRef = useRef(false);
   const startedMutedByViewerRef = useRef(false);
   const onFallbackRef = useRef(onFallback);
   const onReadyRef = useRef(onReady);
@@ -329,68 +330,93 @@ export const WebRTCPlayer: FC<WebRTCPlayerProps> = ({
     if (!video) return;
     setIsMuted(video.muted || video.volume === 0);
     setVolume(video.volume);
-    setLocalStorage(PLAYER_VOLUME, video.muted ? 0 : video.volume);
     if (!video.muted && video.volume > 0) {
       mutedByAutoplayRef.current = false;
+    }
+    // Do not overwrite the viewer's persisted volume with 0 when browser
+    // autoplay policy or initiallyMuted programmatically mutes playback.
+    if (!suppressVolumePersistRef.current && !(video.muted && mutedByAutoplayRef.current)) {
+      setLocalStorage(PLAYER_VOLUME, video.muted ? 0 : video.volume);
     }
     updateBigUnmute();
   }, [updateBigUnmute]);
 
-  const attemptAutoplay = useCallback(async () => {
-    const video = videoRef.current;
-    if (!video) return;
+  const attemptAutoplay = useCallback(
+    async (isCancelled: () => boolean = () => false) => {
+      const video = videoRef.current;
+      if (!video || isCancelled()) return;
 
-    const savedVolume = getLocalStorage(PLAYER_VOLUME);
-    const saved = savedVolume !== null ? Number(savedVolume) : NaN;
-    video.volume = Number.isFinite(saved) && saved > 0 ? saved : 1;
-    video.muted = initiallyMuted || startedMutedByViewerRef.current;
+      const savedVolume = getLocalStorage(PLAYER_VOLUME);
+      const saved = savedVolume !== null ? Number(savedVolume) : NaN;
+      suppressVolumePersistRef.current = true;
+      try {
+        video.volume = Number.isFinite(saved) && saved > 0 ? saved : 1;
+        video.muted = initiallyMuted || startedMutedByViewerRef.current;
+        if (initiallyMuted && !startedMutedByViewerRef.current) {
+          mutedByAutoplayRef.current = true;
+        }
+      } finally {
+        suppressVolumePersistRef.current = false;
+      }
 
-    const mode = autoplayModeForSetting(autoplay, {
-      prefersReducedMotion:
-        typeof window.matchMedia === 'function'
-          ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-          : false,
-      saveData:
-        (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ===
-        true,
-      startsInaudible: video.muted || video.volume === 0,
-    });
+      const mode = autoplayModeForSetting(autoplay, {
+        prefersReducedMotion:
+          typeof window.matchMedia === 'function'
+            ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+            : false,
+        saveData:
+          (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+            ?.saveData === true,
+        startsInaudible: video.muted || video.volume === 0,
+      });
 
-    if (mode === false) {
-      return;
-    }
+      if (mode === false) {
+        return;
+      }
 
-    if (mode === 'play') {
-      if (video.muted || video.volume === 0) return;
+      if (mode === 'play') {
+        if (video.muted || video.volume === 0) return;
+        try {
+          await video.play();
+        } catch {
+          // Browser blocked audible autoplay; stay paused.
+        }
+        return;
+      }
+
       try {
         await video.play();
-      } catch {
-        // Browser blocked audible autoplay; stay paused.
-      }
-      return;
-    }
-
-    try {
-      await video.play();
-    } catch {
-      if (video.muted) {
+      } catch (playErr) {
+        if (isCancelled() || (playErr as Error)?.name === 'AbortError') {
+          return;
+        }
+        if (video.muted) {
+          try {
+            await video.play();
+          } catch {
+            // Autoplay blocked entirely.
+          }
+          return;
+        }
+        suppressVolumePersistRef.current = true;
+        mutedByAutoplayRef.current = !startedMutedByViewerRef.current;
+        try {
+          video.muted = true;
+        } finally {
+          suppressVolumePersistRef.current = false;
+        }
         try {
           await video.play();
         } catch {
           // Autoplay blocked entirely.
         }
-        return;
       }
-      video.muted = true;
-      try {
-        await video.play();
-        mutedByAutoplayRef.current = !startedMutedByViewerRef.current;
-      } catch {
-        // Autoplay blocked entirely.
+      if (!isCancelled()) {
+        updateBigUnmute();
       }
-    }
-    updateBigUnmute();
-  }, [autoplay, initiallyMuted, updateBigUnmute]);
+    },
+    [autoplay, initiallyMuted, updateBigUnmute],
+  );
 
   // A configuration refresh can remove the selected or fallback variant; fall
   // back to default Auto instead of connecting to a nonexistent WHEP variant.
@@ -609,22 +635,20 @@ export const WebRTCPlayer: FC<WebRTCPlayerProps> = ({
               if (disconnectTimer === null) {
                 disconnectTimer = setTimeout(() => {
                   disconnectTimer = null;
+                  if (cancelled || disconnectHandled) return;
                   const { iceConnectionState: currentIce, connectionState: currentConn } = pc;
-                  if (
-                    currentIce === 'disconnected' ||
-                    currentIce === 'failed' ||
-                    currentIce === 'closed' ||
-                    currentConn === 'disconnected' ||
-                    currentConn === 'failed' ||
-                    currentConn === 'closed'
-                  ) {
+                  const iceHealthy = currentIce === 'connected' || currentIce === 'completed';
+                  const connHealthy = !currentConn || currentConn === 'connected';
+                  if (!iceHealthy || !connHealthy) {
                     handleRuntimeDisconnect('WebRTC connection timed out');
                   }
                 }, ICE_DISCONNECT_GRACE_MS);
               }
               return;
             }
-            if (iceState === 'connected' || iceState === 'completed' || connState === 'connected') {
+            const iceHealthy = iceState === 'connected' || iceState === 'completed';
+            const connHealthy = !connState || connState === 'connected';
+            if (iceHealthy && connHealthy) {
               clearDisconnectTimer();
               setBuffering(false);
             }
@@ -701,28 +725,43 @@ export const WebRTCPlayer: FC<WebRTCPlayerProps> = ({
         const resumeState = resumeOnReconnectRef.current;
         resumeOnReconnectRef.current = null;
         if (resumeState && video) {
-          video.volume = Number.isFinite(resumeState.volume) ? resumeState.volume : 1;
-          video.muted = resumeState.muted;
+          suppressVolumePersistRef.current = true;
+          try {
+            video.volume = Number.isFinite(resumeState.volume) ? resumeState.volume : 1;
+            video.muted = resumeState.muted;
+          } finally {
+            suppressVolumePersistRef.current = false;
+          }
           handleVolumeChange();
           if (resumeState.play) {
             try {
               await video.play();
-            } catch {
+            } catch (playErr) {
+              if (cancelled || (playErr as Error)?.name === 'AbortError') {
+                return;
+              }
               if (!video.muted) {
-                video.muted = true;
+                suppressVolumePersistRef.current = true;
+                mutedByAutoplayRef.current = true;
+                try {
+                  video.muted = true;
+                } finally {
+                  suppressVolumePersistRef.current = false;
+                }
                 try {
                   await video.play();
-                  mutedByAutoplayRef.current = true;
                 } catch {
                   // Playback blocked by browser policy.
                 }
               }
             }
-            updateBigUnmute();
+            if (!cancelled) {
+              updateBigUnmute();
+            }
           }
         } else {
           try {
-            await attemptAutoplay();
+            await attemptAutoplay(() => cancelled);
           } catch {
             // Autoplay failure is not a playback failure; the viewer can press play.
           }
@@ -895,10 +934,7 @@ export const WebRTCPlayer: FC<WebRTCPlayerProps> = ({
 
             // Reconnect only when the browser's own receiver jitter buffer is
             // genuinely bloated (immune to upstream SRT delay and clock skew).
-            if (
-              receiverBuffer !== null &&
-              receiverBuffer >= WEBRTC_CATCHUP_BUFFER_THRESHOLD_S
-            ) {
+            if (receiverBuffer !== null && receiverBuffer >= WEBRTC_CATCHUP_BUFFER_THRESHOLD_S) {
               bloatedBufferSamples += 1;
               const visible =
                 typeof document === 'undefined' || document.visibilityState === 'visible';
@@ -920,10 +956,7 @@ export const WebRTCPlayer: FC<WebRTCPlayerProps> = ({
                 setRetryToken(token => token + 1);
                 return;
               }
-            } else if (
-              receiverBuffer !== null &&
-              receiverBuffer < WEBRTC_CATCHUP_BUFFER_RESET_S
-            ) {
+            } else if (receiverBuffer !== null && receiverBuffer < WEBRTC_CATCHUP_BUFFER_RESET_S) {
               bloatedBufferSamples = 0;
             }
 

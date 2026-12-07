@@ -608,8 +608,6 @@ class LatencyCompensator {
   disable() {
     clearInterval(this.checkTimer);
     this.checkTimer = 0;
-    clearInterval(this.speedAdjustmentTimer);
-    this.speedAdjustmentTimer = 0;
     clearTimeout(this.timeoutTimer);
     this.timeoutTimer = 0;
     clearTimeout(this.bufferingTimer);
@@ -618,8 +616,10 @@ class LatencyCompensator {
     this.jumpIgnoreTimer = 0;
     this.jumpingToLiveIgnoreBuffer = false;
     this.inTimeout = false;
-    this.stop();
     this.resetPlaybackRate();
+    this.stop();
+    clearInterval(this.speedAdjustmentTimer);
+    this.speedAdjustmentTimer = 0;
     this.enabled = false;
     this.detachListeners();
   }
@@ -956,10 +956,13 @@ class LatencyCompensator {
     }
 
     this.inTimeout = true;
-    this.stop();
     // A timeout means risk was detected: return to normal speed immediately
-    // and revoke earned trust.
+    // before stop() so stop() does not re-spawn the ramp timer, and revoke
+    // earned trust.
     this.resetPlaybackRate();
+    this.stop();
+    clearInterval(this.speedAdjustmentTimer);
+    this.speedAdjustmentTimer = 0;
     this.consecutiveStableChecks = 0;
     this.trustSince = null;
     this.trusted = false;
@@ -1028,6 +1031,9 @@ class LatencyCompensator {
   smoothSpeedAdjustment() {
     if (!this.enabled || this.inTimeout) {
       this.resetPlaybackRate();
+      clearInterval(this.speedAdjustmentTimer);
+      this.speedAdjustmentTimer = 0;
+      return;
     }
 
     const diff = this.targetPlaybackRate - this.playbackRate;

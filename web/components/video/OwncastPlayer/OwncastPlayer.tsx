@@ -527,6 +527,7 @@ export const OwncastPlayer: FC<OwncastPlayerProps> = ({
           // would leave it quiet.
           player.volume(1);
         }
+        handleVolume();
       }
     }
 
@@ -1115,7 +1116,9 @@ export const OwncastPlayer: FC<OwncastPlayerProps> = ({
       setIsPlaying(false);
     });
 
-    player.on('volumechange', handleVolume);
+    // Sync UI state on volumechange without persisting programmatic autoplay
+    // mute fallbacks to localStorage; user actions persist via handleVolume().
+    player.on('volumechange', syncVolumeState);
     player.on('fullscreenchange', () => setFullscreen(Boolean(player.isFullscreen())));
     const innerVideo = (player.el()?.querySelector('video') as HTMLVideoElement | null) ?? null;
     const onWebkitBeginFullscreen = () => setFullscreen(true);

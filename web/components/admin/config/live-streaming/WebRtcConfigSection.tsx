@@ -70,6 +70,7 @@ export const WebRtcConfigSection: FC<WebRtcConfigSectionProps> = ({ metadata }) 
               ...previous,
               config: result.config ?? previous.config,
               pendingRestart: result.pendingRestart ?? previous.pendingRestart,
+              service: result.service ?? previous.service,
             }
           : previous,
       );
@@ -279,4 +280,3 @@ export const WebRtcConfigSection: FC<WebRtcConfigSectionProps> = ({ metadata }) 
     </div>
   );
 };
-

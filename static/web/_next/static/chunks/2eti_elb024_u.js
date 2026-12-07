@@ -16,8 +16,8 @@ __turbopack_load_page_chunks__("/embed/video", [
   "static/chunks/2sts603s6vz2_.js",
   "static/chunks/2ln-03xpwc5sv.js",
   "static/chunks/3w8mz3zrl0mnd.js",
-  "static/chunks/1xmayd75_-kx3.js",
+  "static/chunks/1ileo0w8zorzx.js",
   "static/chunks/1cpxuraxw7lvy.css",
   "static/chunks/199bn-mcw7k-6.css",
-  "static/chunks/turbopack-0qsmm2h5mfzrx.js"
+  "static/chunks/turbopack-3le21dsz52_uj.js"
 ])

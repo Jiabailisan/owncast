@@ -179,26 +179,51 @@ export function mapWhepResponseError(
 }
 
 // Wait (briefly) for ICE gathering to finish. A timeout is not fatal: the
-// offer is sent with the candidates gathered so far.
-function waitForIceGathering(pc: RTCPeerConnection, timeoutMs: number): Promise<void> {
-  return new Promise(resolve => {
+// offer is sent with the candidates gathered so far. An abort signal rejects
+// immediately so cancelled attempts close the PeerConnection without waiting
+// out the full gathering timeout.
+function waitForIceGathering(
+  pc: RTCPeerConnection,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new WHEPError('network', 'WHEP request was aborted'));
+      return;
+    }
     if (pc.iceGatheringState === 'complete') {
       resolve();
       return;
     }
     let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      pc.removeEventListener('icegatheringstatechange', onChange);
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
     const finish = () => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      pc.removeEventListener('icegatheringstatechange', onChange);
+      cleanup();
       resolve();
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new WHEPError('network', 'WHEP request was aborted'));
     };
     const onChange = () => {
       if (pc.iceGatheringState === 'complete') finish();
     };
     const timer = setTimeout(finish, timeoutMs);
     pc.addEventListener('icegatheringstatechange', onChange);
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
   });
 }
 
@@ -216,6 +241,7 @@ function waitForRemoteStream(pc: RTCPeerConnection, timeoutMs: number): RemoteSt
     if (settled) return;
     settled = true;
     if (timer !== null) clearTimeout(timer);
+    pc.removeEventListener('track', onTrack);
     const stream =
       event.streams && event.streams.length > 0 ? event.streams[0] : new MediaStream([event.track]);
     resolveStream(stream);
@@ -281,8 +307,17 @@ export async function connectWHEP(request: ConnectWHEPRequest): Promise<WHEPSess
     pc.addTransceiver('audio', { direction: 'recvonly' });
 
     const offer = await pc.createOffer();
+    if (signal?.aborted) {
+      throw new WHEPError('network', 'WHEP request was aborted');
+    }
     await pc.setLocalDescription(offer);
-    await waitForIceGathering(pc, offerTimeoutMs);
+    if (signal?.aborted) {
+      throw new WHEPError('network', 'WHEP request was aborted');
+    }
+    await waitForIceGathering(pc, offerTimeoutMs, signal);
+    if (signal?.aborted) {
+      throw new WHEPError('network', 'WHEP request was aborted');
+    }
 
     const sdpOffer = (pc.localDescription && pc.localDescription.sdp) || offer.sdp || '';
     const url = buildWhepVariantUrl(whepUrl, variantIndex);
@@ -362,7 +397,9 @@ export async function connectWHEP(request: ConnectWHEPRequest): Promise<WHEPSess
       // Start waiting for the track before applying the answer so an immediate track
       // event cannot be missed.
       streamWaiter = waitForRemoteStream(pc, firstTrackTimeoutMs);
-      await Promise.race([pc.setRemoteDescription({ type: 'answer', sdp: answerSdp }), aborted]);
+      const setRemotePromise = pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
+      setRemotePromise.catch(() => {});
+      await Promise.race([setRemotePromise, aborted]);
       stream = await Promise.race([streamWaiter.promise, aborted]);
     } finally {
       if (removeAbortListener) removeAbortListener();

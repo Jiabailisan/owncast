@@ -1,6 +1,6 @@
 self.__BUILD_MANIFEST = {
   "/": [
-    "static/chunks/3mm_h3n2u_dcy.js"
+    "static/chunks/2dsidj3k0owjn.js"
   ],
   "/_error": [
     "static/chunks/29a_jpa_bvh0a.js"
@@ -39,10 +39,10 @@ self.__BUILD_MANIFEST = {
     "static/chunks/0fbgp3l-_4d1o.js"
   ],
   "/admin/config/general": [
-    "static/chunks/3d_n-elx7s3dq.js"
+    "static/chunks/20sp4z-syh2ui.js"
   ],
   "/admin/config/live-streaming": [
-    "static/chunks/1k2-oyl-la3k-.js"
+    "static/chunks/02gfevw6ayc5c.js"
   ],
   "/admin/config/server": [
     "static/chunks/3cbfrsotf905_.js"
@@ -90,7 +90,7 @@ self.__BUILD_MANIFEST = {
     "static/chunks/1d0je_27ng8_d.js"
   ],
   "/embed/video": [
-    "static/chunks/0w60zl9bhf7ya.js"
+    "static/chunks/2eti_elb024_u.js"
   ],
   "__rewrites": {
     "afterFiles": [],

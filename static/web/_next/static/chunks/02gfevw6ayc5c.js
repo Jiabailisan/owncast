@@ -14,7 +14,7 @@ __turbopack_load_page_chunks__("/admin/config/live-streaming", [
   "static/chunks/16-udxh50hwnt.js",
   "static/chunks/3_vq1u4y37osu.js",
   "static/chunks/1q4iaz56aas5a.js",
-  "static/chunks/0y7u6qujtxdjt.js",
+  "static/chunks/1tjph3py9l9kq.js",
   "static/chunks/11-9dorulta67.js",
   "static/chunks/3f_jeo8uk5j1i.js",
   "static/chunks/0yjfue15cq6tm.js",
@@ -31,5 +31,5 @@ __turbopack_load_page_chunks__("/admin/config/live-streaming", [
   "static/chunks/2ii8si9sk1wly.js",
   "static/chunks/0d3tu8y4o_9sq.js",
   "static/chunks/1cpxuraxw7lvy.css",
-  "static/chunks/turbopack-0-k9nk9eiw87o.js"
+  "static/chunks/turbopack-2n-usu6zxtg-a.js"
 ])

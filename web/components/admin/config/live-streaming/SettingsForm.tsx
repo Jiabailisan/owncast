@@ -100,11 +100,32 @@ export const SettingsForm: FC<SettingsFormProps> = ({
     ...resetKeys.filter(key => !Object.keys(draft).includes(key)),
   ];
 
+  const normalizeForCompare = (key: string, candidate: unknown): unknown => {
+    const meta = fields.find(field => field.key === key);
+    if (meta?.type === 'turnServerList' && Array.isArray(candidate)) {
+      return candidate.map(entry => {
+        const s = (entry || {}) as Record<string, unknown>;
+        return {
+          url: String(s.url ?? ''),
+          username: String(s.username ?? ''),
+          ...(s.credential ? { credential: String(s.credential) } : {}),
+          ...(s.staticSecret ? { staticSecret: String(s.staticSecret) } : {}),
+        };
+      });
+    }
+    return candidate;
+  };
+
   const handleChange = (key: string, value: unknown) => {
     setResetKeys(current => current.filter(item => item !== key));
     setDraft(current => {
       const next = { ...current };
-      if (valuesEqual(value, values[key])) {
+      const meta = fields.find(field => field.key === key);
+      if (meta?.type === 'secret' && value === undefined) {
+        delete next[key];
+      } else if (
+        valuesEqual(normalizeForCompare(key, value), normalizeForCompare(key, values[key]))
+      ) {
         delete next[key];
       } else {
         next[key] = value;
@@ -270,4 +291,3 @@ export const SettingsForm: FC<SettingsFormProps> = ({
     </div>
   );
 };
-

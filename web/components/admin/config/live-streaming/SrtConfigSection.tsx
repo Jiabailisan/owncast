@@ -58,6 +58,7 @@ export const SrtConfigSection: FC<SrtConfigSectionProps> = ({ metadata }) => {
               ...previous,
               config: result.config ?? previous.config,
               pendingRestart: result.pendingRestart ?? previous.pendingRestart,
+              listener: result.listener ?? previous.listener,
             }
           : previous,
       );
@@ -160,4 +161,3 @@ export const SrtConfigSection: FC<SrtConfigSectionProps> = ({ metadata }) => {
     </div>
   );
 };
-

@@ -54,6 +54,7 @@ export const CustomPlayerConfig: FC = () => {
   const { t } = useTranslation();
   const serverStatusData = useContext(ServerStatusContext);
   const serverConfig = serverStatusData?.serverConfig;
+  const setFieldInConfigState = serverStatusData?.setFieldInConfigState;
 
   const initialReport = serverConfig?.appearance;
   const [report, setReport] = useState<AppearanceAdminReport | undefined>(initialReport);
@@ -64,20 +65,29 @@ export const CustomPlayerConfig: FC = () => {
   const [fieldErrors, setFieldErrors] = useState<{ player?: string; frontend?: string }>({});
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const applyReport = useCallback((next: AppearanceAdminReport | undefined) => {
+  const applyReport = useCallback((next: AppearanceAdminReport | undefined, scope?: FieldKind) => {
     if (!next) return;
     setReport(next);
-    setPlayerPath(next.customPlayerPath || '');
-    setFrontendDir(next.customFrontendDir || '');
+    if (!scope || scope === 'player') {
+      setPlayerPath(next.customPlayerPath || '');
+    }
+    if (!scope || scope === 'frontend') {
+      setFrontendDir(next.customFrontendDir || '');
+    }
   }, []);
 
-  const refresh = useCallback(async () => {
-    try {
-      applyReport(await AppearanceService.getReport());
-    } catch (error) {
-      setLoadError((error as Error)?.message || 'Unable to load appearance information');
-    }
-  }, [applyReport]);
+  const refresh = useCallback(
+    async (scope?: FieldKind) => {
+      try {
+        const next = await AppearanceService.getReport();
+        applyReport(next, scope);
+        setFieldInConfigState?.({ fieldName: 'appearance', value: next });
+      } catch (error) {
+        setLoadError((error as Error)?.message || 'Unable to load appearance information');
+      }
+    },
+    [applyReport, setFieldInConfigState],
+  );
 
   useEffect(() => {
     if (initialReport) {
@@ -104,7 +114,7 @@ export const CustomPlayerConfig: FC = () => {
       } else {
         await AppearanceService.saveCustomFrontendDir(frontendDir.trim());
       }
-      await refresh();
+      await refresh(kind);
       setSavedField(kind);
       setTimeout(() => setSavedField(current => (current === kind ? null : current)), 3000);
     } catch (error) {
@@ -291,4 +301,3 @@ export const CustomPlayerConfig: FC = () => {
     </div>
   );
 };
-

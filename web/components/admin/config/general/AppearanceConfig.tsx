@@ -224,6 +224,11 @@ export default function Appearance() {
         );
         resetTimer = setTimeout(resetStates, RESET_TIMEOUT);
         setCustomValues({});
+        setFieldInConfigState({
+          fieldName: 'appearanceVariables',
+          value: {},
+          path: 'instanceDetails',
+        });
       },
       onError: (message: string) => {
         setSubmitStatus(createInputStatus(STATUS_ERROR, message));

@@ -100,10 +100,12 @@ export const SettingField: FC<SettingFieldProps> = ({
 }) => {
   const { t } = useTranslation();
   const [secretDraft, setSecretDraft] = useState<string>('');
+  const [secretClearPending, setSecretClearPending] = useState<boolean>(false);
   const [turnDraft, setTurnDraft] = useState<TURNServerDraft[] | null>(null);
 
   useEffect(() => {
     setSecretDraft('');
+    setSecretClearPending(false);
     setTurnDraft(null);
   }, [resetNonce]);
   const label = meta.label || humanizeFieldKey(meta.key);
@@ -122,27 +124,48 @@ export const SettingField: FC<SettingFieldProps> = ({
     ? `${styles.settingInput} ${styles.listInput}`
     : styles.settingInput;
 
-  const handleSecretChange = (next: string) => {
+  const handleSecretInputChange = (next: string) => {
     setSecretDraft(next);
-    // Push the draft upward so the save bar knows exactly which secret fields
-    // the operator changed. Empty string explicitly clears a stored secret.
-    onChange(meta.key, next);
+    setSecretClearPending(false);
+    // Backspacing back to blank means "leave unchanged" (remove from draft),
+    // never silently wiping a stored secret. Explicit clear uses handleSecretClear.
+    onChange(meta.key, next === '' ? undefined : next);
+  };
+
+  const handleSecretClear = () => {
+    setSecretDraft('');
+    setSecretClearPending(true);
+    onChange(meta.key, '');
   };
 
   const handleResetClick = () => {
     setTurnDraft(null);
     setSecretDraft('');
+    setSecretClearPending(false);
     onReset(meta.key);
   };
 
-  const turnServers = turnDraft ?? toTURNList(value);
+  const savedTurnServers = toTURNList(value);
+  const turnServers = turnDraft ?? savedTurnServers;
   const emitTURNList = (rows: TURNServerDraft[]) => {
     setTurnDraft(rows);
     onChange(meta.key, turnDraftToPatch(rows));
   };
   const updateTURNRow = (index: number, patch: Partial<TURNServerDraft>) => {
     emitTURNList(
-      turnServers.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)),
+      turnServers.map((row, rowIndex) => {
+        if (rowIndex !== index) return row;
+        const nextRow = { ...row, ...patch };
+        // Backend matches existing TURN secrets by URL; if the operator edits a
+        // row's URL away from a saved entry, drop the "*Set" flags so the UI
+        // prompts for re-entry instead of promising to keep the old secret.
+        if (patch.url !== undefined) {
+          const matchedSaved = savedTurnServers.find(s => s.url === patch.url);
+          nextRow.credentialSet = matchedSaved ? matchedSaved.credentialSet : false;
+          nextRow.staticSecretSet = matchedSaved ? matchedSaved.staticSecretSet : false;
+        }
+        return nextRow;
+      }),
     );
   };
 
@@ -342,29 +365,28 @@ export const SettingField: FC<SettingFieldProps> = ({
                       'No secret is set',
                     )
               }
-              onChange={event => handleSecretChange(event.target.value)}
+              onChange={event => handleSecretInputChange(event.target.value)}
             />
             <span className={styles.secretState}>
-              <Tag color={secretSet ? 'green' : 'default'}>
-                {secretSet ? (
-                  <Translation
-                    translationKey={Localization.Admin.LiveStreaming.Settings.secretSet}
-                    defaultText="Set"
-                  />
-                ) : (
-                  <Translation
-                    translationKey={Localization.Admin.LiveStreaming.Settings.secretNotSet}
-                    defaultText="Not set"
-                  />
-                )}
-              </Tag>
-              {secretSet && (
-                <Button
-                  size="small"
-                  type="link"
-                  disabled={readOnly}
-                  onClick={() => handleSecretChange('')}
-                >
+              {secretClearPending ? (
+                <Tag color="orange">Will be cleared on save</Tag>
+              ) : (
+                <Tag color={secretSet ? 'green' : 'default'}>
+                  {secretSet ? (
+                    <Translation
+                      translationKey={Localization.Admin.LiveStreaming.Settings.secretSet}
+                      defaultText="Set"
+                    />
+                  ) : (
+                    <Translation
+                      translationKey={Localization.Admin.LiveStreaming.Settings.secretNotSet}
+                      defaultText="Not set"
+                    />
+                  )}
+                </Tag>
+              )}
+              {secretSet && !secretClearPending && (
+                <Button size="small" type="link" disabled={readOnly} onClick={handleSecretClear}>
                   <Translation
                     translationKey={Localization.Admin.LiveStreaming.Settings.secretClear}
                     defaultText="Clear on save"
@@ -465,4 +487,3 @@ export const SettingField: FC<SettingFieldProps> = ({
     </div>
   );
 };
-

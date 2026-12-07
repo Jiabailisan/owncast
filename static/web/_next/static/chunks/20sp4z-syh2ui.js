@@ -16,7 +16,7 @@ __turbopack_load_page_chunks__("/admin/config/general", [
   "static/chunks/1ved9t-41jmx5.js",
   "static/chunks/3-gzxa5r2diwi.js",
   "static/chunks/1lhi90s1953mi.js",
-  "static/chunks/3djel257g8o63.js",
+  "static/chunks/2crrmxc23dho8.js",
   "static/chunks/3a_jcq26c6wgz.js",
   "static/chunks/0mm0mv1y7d4kw.js",
   "static/chunks/1l-b6-_4d-rij.js",
@@ -38,5 +38,5 @@ __turbopack_load_page_chunks__("/admin/config/general", [
   "static/chunks/12gdw51epgpks.js",
   "static/chunks/0qmimcgh_2k9n.css",
   "static/chunks/1cpxuraxw7lvy.css",
-  "static/chunks/turbopack-2vvbr4ibzak4l.js"
+  "static/chunks/turbopack-2d-hac4scennr.js"
 ])
