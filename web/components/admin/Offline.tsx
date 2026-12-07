@@ -1,13 +1,14 @@
 import { useTranslation } from 'next-export-i18n';
 import { Card, Col, Row, Typography } from 'antd';
 import Link from 'next/link';
-import { FC, useContext } from 'react';
+import { FC, useContext, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { LogTable } from './LogTable';
 import { OwncastLogo } from '../common/OwncastLogo/OwncastLogo';
 import { NewsFeed } from './NewsFeed';
 import { ConfigDetails } from '../../types/config-section';
 import { ServerStatusContext } from '../../utils/server-status-context';
+import AdminSettingsService from '../../services/admin-settings-service';
 
 const { Paragraph, Text } = Typography;
 
@@ -32,8 +33,14 @@ const ProfileTwoTone = dynamic(() => import('@ant-design/icons/ProfileTwoTone'),
   ssr: false,
 });
 
-function generateStreamURL(serverURL, rtmpServerPort) {
-  return `rtmp://${serverURL.replace(/(^\w+:|^)\/\//, '')}:${rtmpServerPort}/live`;
+function generateStreamURL(
+  protocol: 'rtmp' | 'srt' | 'rtmps',
+  serverURL: string,
+  port: string | number,
+) {
+  const host = serverURL.replace(/(^\w+:|^)\/\//, '');
+  const formattedHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+  return `${protocol}://${formattedHost}:${port}/live`;
 }
 
 export type OfflineProps = {
@@ -46,12 +53,36 @@ export const Offline: FC<OfflineProps> = ({ logs = [], config }) => {
 
   const { t } = useTranslation();
   const { serverConfig } = serverStatusData || {};
-  const { rtmpServerPort, streamKeyOverridden } = serverConfig;
+  const { rtmpServerPort, rtmpsServerPort, streamKeyOverridden } = serverConfig || {};
   const instanceUrl = global.window?.location.hostname || '';
+  const [srtConfig, setSrtConfig] = useState<{ enabled: boolean; port: number } | null>(null);
 
-  let rtmpURL;
-  if (instanceUrl && rtmpServerPort) {
-    rtmpURL = generateStreamURL(instanceUrl, rtmpServerPort);
+  useEffect(() => {
+    const controller = new AbortController();
+    AdminSettingsService.getSRTConfig({ signal: controller.signal })
+      .then(result => {
+        if (!controller.signal.aborted && result?.config) {
+          setSrtConfig({
+            enabled: Boolean(result.config.enabled),
+            port: Number(result.config.port) || 0,
+          });
+        }
+      })
+      .catch(() => {
+        // Ignore abort or fetch errors; RTMP/RTMPS URLs still render from serverConfig.
+      });
+    return () => controller.abort();
+  }, []);
+
+  const streamURLs: string[] = [];
+  if (instanceUrl && Number(rtmpServerPort) > 0) {
+    streamURLs.push(generateStreamURL('rtmp', instanceUrl, rtmpServerPort));
+  }
+  if (instanceUrl && srtConfig?.enabled && srtConfig.port > 0) {
+    streamURLs.push(generateStreamURL('srt', instanceUrl, srtConfig.port));
+  }
+  if (instanceUrl && Number(rtmpsServerPort) > 0) {
+    streamURLs.push(generateStreamURL('rtmps', instanceUrl, rtmpsServerPort));
   }
 
   const data = [
@@ -73,11 +104,16 @@ export const Offline: FC<OfflineProps> = ({ logs = [], config }) => {
             <Text strong className="stream-info-label">
               {t('Streaming URL:')}
             </Text>
-            {rtmpURL && (
-              <Paragraph className="stream-info-box" copyable>
-                {rtmpURL}
+            {streamURLs.map((url, index) => (
+              <Paragraph
+                key={url}
+                className="stream-info-box"
+                style={index < streamURLs.length - 1 ? { marginBottom: 4 } : undefined}
+                copyable
+              >
+                {url}
               </Paragraph>
-            )}
+            ))}
             <Text strong className="stream-info-label">
               {t('Streaming Keys:')}
             </Text>

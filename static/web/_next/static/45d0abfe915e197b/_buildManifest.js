@@ -6,7 +6,7 @@ self.__BUILD_MANIFEST = {
     "static/chunks/29a_jpa_bvh0a.js"
   ],
   "/admin": [
-    "static/chunks/451nx9f6fq4mo.js"
+    "static/chunks/2tp5kavcg73a0.js"
   ],
   "/admin/access-tokens": [
     "static/chunks/2w3fzjq2dpj1h.js"
@@ -42,7 +42,7 @@ self.__BUILD_MANIFEST = {
     "static/chunks/20sp4z-syh2ui.js"
   ],
   "/admin/config/live-streaming": [
-    "static/chunks/02gfevw6ayc5c.js"
+    "static/chunks/0lqlvupbz_n5g.js"
   ],
   "/admin/config/server": [
     "static/chunks/3cbfrsotf905_.js"
