@@ -31,7 +31,15 @@ const (
 	// appearanceRateLimitSweepThreshold bounds the rate-limit map: past this many
 	// tracked clients, expired windows are evicted on the next request.
 	appearanceRateLimitSweepThreshold = 256
-	maxCustomPlayerErrorLength        = 512
+	// appearanceRateLimitSweepInterval spaces the sweeps so a burst of distinct
+	// keys (one per IPv6 address is cheap) cannot turn every request into a
+	// full map scan under the lock.
+	appearanceRateLimitSweepInterval = requestWindowDuration / 4
+	// appearanceRateLimitMaxKeys hard-bounds the map between sweeps; a new key
+	// beyond it is refused. These are best-effort beacons, so refusing one is
+	// harmless.
+	appearanceRateLimitMaxKeys = 4096
+	maxCustomPlayerErrorLength = 512
 )
 
 // requestWindow is a fixed one-minute request counter for one rate-limit key.
@@ -50,7 +58,8 @@ type appearanceState struct {
 	customPlayerError     string
 	customPlayerErrorTime time.Time
 
-	windows map[string]requestWindow
+	windows   map[string]requestWindow
+	lastSweep time.Time
 }
 
 // newAppearanceState constructs the in-memory appearance beacon state.
@@ -69,7 +78,8 @@ func (s *appearanceState) allow(key string, limit int, now time.Time) bool {
 	// The map is keyed by client IP on endpoints anyone can hit, so entries for
 	// addresses that never return would otherwise accumulate for the life of the
 	// process. Drop expired windows once the map grows past a trivial size.
-	if len(s.windows) >= appearanceRateLimitSweepThreshold {
+	if len(s.windows) >= appearanceRateLimitSweepThreshold && now.Sub(s.lastSweep) >= appearanceRateLimitSweepInterval {
+		s.lastSweep = now
 		for existingKey, existingWindow := range s.windows {
 			if now.Sub(existingWindow.windowStart) >= requestWindowDuration {
 				delete(s.windows, existingKey)
@@ -78,6 +88,9 @@ func (s *appearanceState) allow(key string, limit int, now time.Time) bool {
 	}
 
 	window := s.windows[key]
+	if window.windowStart.IsZero() && len(s.windows) >= appearanceRateLimitMaxKeys {
+		return false
+	}
 	if window.windowStart.IsZero() || now.Sub(window.windowStart) >= requestWindowDuration {
 		s.windows[key] = requestWindow{windowStart: now, count: 1}
 		return true
