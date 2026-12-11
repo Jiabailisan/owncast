@@ -66,6 +66,10 @@ const ICE_DISCONNECT_GRACE_MS = 5000;
 // Attempt one automatic WHEP reconnect on mid-stream transport failure before
 // surfacing an error / triggering HLS fallback.
 const MAX_RUNTIME_RECONNECTS = 1;
+// Loss-free time Auto waits before returning from a lower rendition to the top
+// one; doubled after every attempt up to the maximum.
+const AUTO_QUALITY_RECOVERY_INITIAL_MS = 2 * 60 * 1000;
+const AUTO_QUALITY_RECOVERY_MAX_MS = 30 * 60 * 1000;
 // Browsers ignore HTMLMediaElement.playbackRate for live WebRTC MediaStreams,
 // and jitterBufferTarget=0 only removes the artificial floor rather than
 // capping adaptive buffer growth during upstream packet-loss bursts. When the
@@ -159,7 +163,9 @@ export const WebRTCPlayer: FC<WebRTCPlayerProps> = ({
   // ICE server list applies to the next connection (reconnect, quality switch)
   // without tearing down a session that is playing fine.
   const iceServersRef = useRef(iceServers);
-  iceServersRef.current = iceServers;
+  useEffect(() => {
+    iceServersRef.current = iceServers;
+  }, [iceServers]);
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [isPlaying, setIsPlaying] = useState(false);
   // Buffering is tracked the same way the HLS player tracks it, so a stalled
@@ -175,6 +181,7 @@ export const WebRTCPlayer: FC<WebRTCPlayerProps> = ({
   // so the UI keeps showing "Auto (<active>)" instead of overwriting the choice.
   const [selectedVariant, setSelectedVariant] = useState<number | null>(null);
   const [autoFallbackVariant, setAutoFallbackVariant] = useState<number | null>(null);
+  const autoRecoveryDelayRef = useRef(AUTO_QUALITY_RECOVERY_INITIAL_MS);
   const [retryToken, setRetryToken] = useState(0);
 
   const navConnection =
@@ -444,7 +451,56 @@ export const WebRTCPlayer: FC<WebRTCPlayerProps> = ({
   // so a fresh broadcast starts back at the top rendition.
   useEffect(() => {
     setAutoFallbackVariant(null);
+    autoRecoveryDelayRef.current = AUTO_QUALITY_RECOVERY_INITIAL_MS;
   }, [whepUrl, online]);
+
+  // Auto used to stay on the lower rendition until the page was reloaded, so a
+  // single burst of loss cost the viewer quality for the rest of the stream.
+  // After a sustained loss-free period it now returns to the top rendition. The
+  // required clean period doubles after every attempt, so a connection that
+  // really cannot carry the higher rendition settles instead of oscillating.
+  useEffect(() => {
+    if (!online || phase !== 'ready' || selectedVariant !== null || autoFallbackVariant === null) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let previous: VideoInboundTotals | null = null;
+    let cleanSinceMs: number | null = null;
+    const timer = window.setInterval(async () => {
+      const session = sessionRef.current;
+      if (!session) return;
+      try {
+        const totals = await collectVideoInboundTotals(session.pc);
+        if (cancelled || selectedVariantRef.current !== null) return;
+        if (previous) {
+          const lossPct = packetLossPctFor(previous, totals);
+          const now = Date.now();
+          if (lossPct === null || lossPct > AUTO_QUALITY_SWITCH_LOSS_PCT) {
+            cleanSinceMs = null;
+          } else {
+            cleanSinceMs = cleanSinceMs ?? now;
+            if (now - cleanSinceMs >= autoRecoveryDelayRef.current) {
+              autoRecoveryDelayRef.current = Math.min(
+                autoRecoveryDelayRef.current * 2,
+                AUTO_QUALITY_RECOVERY_MAX_MS,
+              );
+              setAutoFallbackVariant(null);
+              return;
+            }
+          }
+        }
+        previous = totals;
+      } catch {
+        // Stats are best-effort; stay on the current rendition.
+      }
+    }, AUTO_QUALITY_SAMPLE_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [online, phase, selectedVariant, autoFallbackVariant]);
 
   // Auto keeps the highest rendition while it is healthy. If video packet loss
   // stays above the threshold, step down to the next lower encoded tier while
@@ -1321,7 +1377,10 @@ export const WebRTCPlayer: FC<WebRTCPlayerProps> = ({
     '9',
     () => {
       const video = videoRef.current;
-      if (video) setPlayerVolume(video.volume - 0.1);
+      // Same as the HLS player: lowering the volume must not unmute a muted
+      // stream as a side effect.
+      if (!video || video.muted) return;
+      setPlayerVolume(video.volume - 0.1);
     },
     { enableOnContentEditable: false },
   );
