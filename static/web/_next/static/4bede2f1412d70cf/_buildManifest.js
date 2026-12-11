@@ -1,96 +1,96 @@
 self.__BUILD_MANIFEST = {
   "/": [
-    "static/chunks/2dsidj3k0owjn.js"
+    "static/chunks/2lrabi192et7q.js"
   ],
   "/_error": [
     "static/chunks/29a_jpa_bvh0a.js"
   ],
   "/admin": [
-    "static/chunks/2tp5kavcg73a0.js"
+    "static/chunks/1ms868ch0zlxb.js"
   ],
   "/admin/access-tokens": [
-    "static/chunks/2w3fzjq2dpj1h.js"
+    "static/chunks/2f9f84g_dyhwu.js"
   ],
   "/admin/actions": [
-    "static/chunks/2pb6_mtwobg7b.js"
+    "static/chunks/3kol94lfejmak.js"
   ],
   "/admin/chat/emojis": [
-    "static/chunks/1cuv6p-57e8lc.js"
+    "static/chunks/353aw8ha-_dju.js"
   ],
   "/admin/chat/messages": [
-    "static/chunks/1gep91iu12heg.js"
+    "static/chunks/02cra7ffo0ncz.js"
   ],
   "/admin/config-chat": [
-    "static/chunks/38bjbff38_32m.js"
+    "static/chunks/0smb00vg5jq9l.js"
   ],
   "/admin/config-featured": [
-    "static/chunks/2cfl4bcira67p.js"
+    "static/chunks/3052ye540rjd0.js"
   ],
   "/admin/config-federation": [
-    "static/chunks/28k_qq1zg5q96.js"
+    "static/chunks/0fergoz30h06u.js"
   ],
   "/admin/config-notify": [
-    "static/chunks/1-vub74c8g2gc.js"
+    "static/chunks/08d5hy62_q9ct.js"
   ],
   "/admin/config-social-items": [
-    "static/chunks/2vnp3fwcvkx4a.js"
+    "static/chunks/3zj87356ddi2m.js"
   ],
   "/admin/config-video": [
-    "static/chunks/0fbgp3l-_4d1o.js"
+    "static/chunks/1pklbnpu_xhem.js"
   ],
   "/admin/config/general": [
-    "static/chunks/20sp4z-syh2ui.js"
+    "static/chunks/0aedh6at1wevm.js"
   ],
   "/admin/config/live-streaming": [
-    "static/chunks/0lqlvupbz_n5g.js"
+    "static/chunks/0mm-7krs_ycmn.js"
   ],
   "/admin/config/server": [
-    "static/chunks/3cbfrsotf905_.js"
+    "static/chunks/1ry3h3t0q-9__.js"
   ],
   "/admin/federation/actions": [
-    "static/chunks/0fk_y6bgc43ja.js"
+    "static/chunks/204qqjkq307nn.js"
   ],
   "/admin/federation/followers": [
-    "static/chunks/2btqfq1xnm1ag.js"
+    "static/chunks/1x00r5ao_97sh.js"
   ],
   "/admin/hardware-info": [
-    "static/chunks/3wdh2vq4dj2no.js"
+    "static/chunks/2s_dh8-1pyo5k.js"
   ],
   "/admin/help": [
-    "static/chunks/2falg657u9yh_.js"
+    "static/chunks/1qlgr0yllza1h.js"
   ],
   "/admin/logs": [
-    "static/chunks/309qqht1ym88k.js"
+    "static/chunks/1vqc73f9by08y.js"
   ],
   "/admin/plugins": [
-    "static/chunks/0mdn1zzud1mni.js"
+    "static/chunks/35k6-nemg3t8b.js"
   ],
   "/admin/plugins/configure": [
-    "static/chunks/0yyhr52m-1trx.js"
+    "static/chunks/2rd1sdifa21_c.js"
   ],
   "/admin/stream-health": [
-    "static/chunks/2ou2lrpav3b11.js"
+    "static/chunks/3jlk6dldsplht.js"
   ],
   "/admin/upgrade": [
-    "static/chunks/0545dbxp4nz9h.js"
+    "static/chunks/27z6lac1gpbbv.js"
   ],
   "/admin/users": [
-    "static/chunks/1n3erxdjnudw8.js"
+    "static/chunks/1fv5e2z71ub09.js"
   ],
   "/admin/viewer-info": [
-    "static/chunks/344_7p1iphijj.js"
+    "static/chunks/22g62e7l4ein6.js"
   ],
   "/admin/webhooks": [
-    "static/chunks/0zhiq49zbu2w6.js"
+    "static/chunks/156_erkx7tbxw.js"
   ],
   "/embed/chat/readonly": [
-    "static/chunks/2_f05s32p980f.js"
+    "static/chunks/25m5icxdnmq-n.js"
   ],
   "/embed/chat/readwrite": [
-    "static/chunks/1d0je_27ng8_d.js"
+    "static/chunks/27v4n0yukwp0y.js"
   ],
   "/embed/video": [
-    "static/chunks/2eti_elb024_u.js"
+    "static/chunks/3mb102z0pe7xp.js"
   ],
   "__rewrites": {
     "afterFiles": [],
