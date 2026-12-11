@@ -1182,6 +1182,13 @@ export const OwncastPlayer: FC<OwncastPlayerProps> = ({
       playbackMetricsRef.current?.stop();
       playbackMetricsRef.current = null;
       ping.stop();
+      // The heartbeat target is module-level; drop the references to the
+      // disposed player so its video element and closures can be collected
+      // and a heartbeat cannot sample it before the next player is ready.
+      pingTarget.video = null;
+      pingTarget.measureLatency = null;
+      pingTarget.readQuality = null;
+      pingTarget.quality = 'auto';
       setVideoPlaying(false);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
