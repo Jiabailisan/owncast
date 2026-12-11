@@ -438,7 +438,7 @@
 			"fallbackDisable": "Disable this variant",
 			"fallbackTranscode": "Transcode instead",
 			"hlsEnabledStatus": "HLS enabled",
-			"implicitEnableNote": "When WebRTC delivery is enabled globally and no output variant has an explicit mapping, every HLS variant is exposed over WebRTC. As soon as any variant has an explicit mapping, only the enabled variants are delivered.",
+			"implicitEnableNote": "When WebRTC delivery is enabled globally and no output variant has WebRTC explicitly enabled, every HLS variant that was not switched off is exposed over WebRTC. As soon as any variant has WebRTC explicitly enabled, only the enabled variants are delivered.",
 			"inheritNote": "Follow HLS settings copies the source when the HLS variant is a passthrough variant, and transcodes otherwise. If the inherited copy cannot be used (for example when the source uses B-frames), \"Transcode instead\" produces the rendition at the source resolution and frame rate, and \"Disable this variant\" withdraws only this WebRTC rendition.",
 			"modeCopy": "Copy from source",
 			"modeInherit": "Follow HLS settings",

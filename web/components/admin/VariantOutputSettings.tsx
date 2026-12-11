@@ -19,6 +19,9 @@ export type VariantOutputSettingsProps = {
   // Emits the full mapping, or undefined to omit the additive "outputs" block.
   onChange: (outputs: VariantOutputs | undefined) => void;
   disabled?: boolean;
+  // True when no other variant has WebRTC explicitly enabled, so a variant
+  // without its own mapping is delivered over WebRTC by following HLS.
+  implicitWebRTC?: boolean;
 };
 
 // Per-variant delivery mapping editor (master spec 4.4): HLS status is derived
@@ -29,13 +32,25 @@ export const VariantOutputSettings: FC<VariantOutputSettingsProps> = ({
   value,
   onChange,
   disabled = false,
+  implicitWebRTC = false,
 }) => {
   const { t } = useTranslation();
   const draft = extractVariantOutputDraft(value);
   const hlsEnabled = value?.hls?.enabled !== false;
+  // An unmapped variant that follows HLS is delivered over WebRTC, so the switch
+  // shows it as on; switching it off stores an explicit opt-out.
+  const followsHLS = implicitWebRTC && hlsEnabled && value?.webrtc?.enabled === undefined;
 
   const update = (patch: Partial<VariantOutputDraft>) => {
     onChange(buildVariantOutputsFromDraft(value, { ...draft, ...patch }));
+  };
+
+  const handleWebRTCToggle = (checked: boolean) => {
+    if (!checked && followsHLS) {
+      onChange({ ...(value || {}), webrtc: { ...(value?.webrtc || {}), enabled: false } });
+      return;
+    }
+    update({ webrtcEnabled: checked });
   };
 
   const modeOptions = [
@@ -63,11 +78,16 @@ export const VariantOutputSettings: FC<VariantOutputSettingsProps> = ({
         <Text strong>{t(Localization.Admin.VideoVariantForm.webrtcEnabled)}</Text>
         <Switch
           data-testid="webrtc-output-enabled"
-          checked={draft.webrtcEnabled}
+          checked={draft.webrtcEnabled || followsHLS}
           disabled={disabled}
           aria-label={t(Localization.Admin.VideoVariantForm.webrtcEnabled)}
-          onChange={checked => update({ webrtcEnabled: checked })}
+          onChange={handleWebRTCToggle}
         />
+        {followsHLS && (
+          <Tag data-testid="webrtc-output-follows-hls">
+            {t(Localization.Admin.VideoVariantForm.webrtcInherit)}
+          </Tag>
+        )}
       </Space>
 
       {draft.webrtcEnabled && (
@@ -130,4 +150,3 @@ export const VariantOutputSettings: FC<VariantOutputSettingsProps> = ({
     </div>
   );
 };
-

@@ -71,6 +71,13 @@ func (q *StreamOutputVariant) WebRTCEnabled() bool {
 	return *q.Outputs.WebRTC.Enabled
 }
 
+// WebRTCExplicitlyDisabled reports whether the operator switched WebRTC off for
+// this variant. It is distinct from a variant with no WebRTC mapping, which
+// follows HLS while no variant has an explicit WebRTC mapping.
+func (q *StreamOutputVariant) WebRTCExplicitlyDisabled() bool {
+	return q.Outputs != nil && q.Outputs.WebRTC != nil && q.Outputs.WebRTC.Enabled != nil && !*q.Outputs.WebRTC.Enabled
+}
+
 // WebRTCOutput returns the WebRTC settings for this variant, if enabled.
 func (q *StreamOutputVariant) WebRTCOutput() *ProtocolOutputSettings {
 	if !q.WebRTCEnabled() {

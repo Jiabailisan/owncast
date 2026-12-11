@@ -81,6 +81,24 @@ export function webRTCEnabledForVariant(variant: VideoVariant): boolean {
   return variant.outputs?.webrtc?.enabled === true;
 }
 
+// True when any variant has WebRTC explicitly switched on. From then on the
+// server delivers only the explicitly enabled variants over WebRTC.
+export function hasExplicitWebRTCVariant(variants: VideoVariant[], ignoreIndex = -1): boolean {
+  return variants.some((variant, index) => index !== ignoreIndex && webRTCEnabledForVariant(variant));
+}
+
+// Whether the server delivers this variant over WebRTC without an explicit
+// mapping of its own: no variant is explicitly enabled, the variant was not
+// switched off, and it is delivered over HLS. Mirrors effectiveWebRTCVariants
+// in services/stream/webrtc.go.
+export function webRTCFollowsHLS(variant: VideoVariant, explicitSiblings: boolean): boolean {
+  const enabled = variant.outputs?.webrtc?.enabled;
+  if (enabled !== undefined || explicitSiblings) {
+    return false;
+  }
+  return variant.outputs?.hls?.enabled !== false;
+}
+
 export function webRTCOutputModeForVariant(variant: VideoVariant): VariantOutputMode {
   return variant.outputs?.webrtc?.mode || 'inherit';
 }

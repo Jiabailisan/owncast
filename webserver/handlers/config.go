@@ -294,6 +294,9 @@ func buildPublicWebRTCConfig(cfg models.WebRTCConfig, broadcast *models.CurrentB
 		if !explicit && !variant.HLSEnabled() {
 			continue
 		}
+		if !explicit && variant.WebRTCExplicitlyDisabled() {
+			continue
+		}
 		response.Variants = append(response.Variants, webRTCVariantResponse{
 			Index:         index,
 			Name:          variant.GetName(),

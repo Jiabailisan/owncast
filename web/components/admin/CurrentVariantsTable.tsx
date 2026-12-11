@@ -28,8 +28,10 @@ import {
   STATUS_SUCCESS,
 } from '../../utils/input-statuses';
 import {
+  hasExplicitWebRTCVariant,
   serializeVariantsForSave,
   webRTCEnabledForVariant,
+  webRTCFollowsHLS,
   webRTCOutputModeForVariant,
 } from '../../utils/variant-outputs';
 import { Localization } from '../../types/localization';
@@ -176,13 +178,12 @@ export const CurrentVariantsTable: FC = () => {
       ),
       key: 'outputs',
       render: (_, variant: VideoVariant) => {
-        const webrtcConfigured = variant.outputs?.webrtc !== undefined;
         const webrtcEnabled = webRTCEnabledForVariant(variant);
 
-        // A variant with no explicit WebRTC block is not off: the server delivers
-        // every HLS variant over WebRTC unless a variant opts out, which is what the
-        // note above the table says. Showing "Off" here contradicted it.
-        if (!webrtcConfigured) {
+        // A variant with no WebRTC mapping follows HLS only while no variant is
+        // explicitly enabled; once one is, the server delivers just the enabled
+        // variants, so an unmapped variant is off (effectiveWebRTCVariants).
+        if (webRTCFollowsHLS(variant, hasExplicitWebRTCVariant(videoQualityVariants || []))) {
           return (
             <Tag data-testid="variant-webrtc-inherit">
               <Translation
@@ -332,7 +333,11 @@ export const CurrentVariantsTable: FC = () => {
         confirmLoading={modalProcessing}
         width={900}
       >
-        <VideoVariantForm dataState={{ ...modalDataState }} onUpdateField={handleUpdateField} />
+        <VideoVariantForm
+          dataState={{ ...modalDataState }}
+          onUpdateField={handleUpdateField}
+          implicitWebRTC={!hasExplicitWebRTCVariant(videoQualityVariants || [], editId)}
+        />
 
         <FormStatusIndicator status={submitStatus} />
       </Modal>

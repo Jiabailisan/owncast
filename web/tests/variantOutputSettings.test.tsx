@@ -35,16 +35,19 @@ const Harness = ({
   initial,
   onChange,
   disabled = false,
+  implicitWebRTC = false,
 }: {
   initial?: VariantOutputs;
   onChange?: (outputs: VariantOutputs | undefined) => void;
   disabled?: boolean;
+  implicitWebRTC?: boolean;
 }) => {
   const [value, setValue] = useState<VariantOutputs | undefined>(initial);
   return (
     <VariantOutputSettings
       value={value}
       disabled={disabled}
+      implicitWebRTC={implicitWebRTC}
       onChange={outputs => {
         setValue(outputs);
         onChange?.(outputs);
@@ -104,5 +107,17 @@ describe('VariantOutputSettings', () => {
   test('can be fully disabled by the parent (e.g. read-only)', () => {
     render(<Harness initial={{ webrtc: { enabled: true, mode: 'transcode' } }} disabled />);
     expect(screen.getByTestId('webrtc-output-enabled')).toBeDisabled();
+  });
+
+  test('shows an unmapped variant that follows HLS as on and stores an explicit opt-out', async () => {
+    const onChange = jest.fn();
+    render(<Harness implicitWebRTC onChange={onChange} />);
+    const toggle = screen.getByTestId('webrtc-output-enabled');
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('webrtc-output-follows-hls')).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ webrtc: { enabled: false } }));
+    expect(screen.getByTestId('webrtc-output-enabled')).toHaveAttribute('aria-checked', 'false');
   });
 });

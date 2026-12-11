@@ -147,7 +147,10 @@ func effectiveWebRTCVariants(variants []models.StreamOutputVariant) []models.Str
 
 	full := cloneOutputVariants(variants)
 	for index := range full {
-		if full[index].HLSEnabled() {
+		// A variant the operator switched off stays off: without this, turning
+		// WebRTC off for one variant had no effect until another variant was
+		// explicitly switched on.
+		if full[index].HLSEnabled() && !full[index].WebRTCExplicitlyDisabled() {
 			if full[index].Outputs == nil {
 				full[index].Outputs = &models.VariantOutputs{}
 			}

@@ -33,11 +33,15 @@ const ExclamationCircleFilled = dynamic(() => import('@ant-design/icons/Exclamat
 export type VideoVariantFormProps = {
   dataState: VideoVariant;
   onUpdateField: FieldUpdaterFunc;
+  // True when no other variant has WebRTC explicitly enabled (see
+  // VariantOutputSettings).
+  implicitWebRTC?: boolean;
 };
 
 export const VideoVariantForm: FC<VideoVariantFormProps> = ({
   dataState = DEFAULT_VARIANT_STATE,
   onUpdateField,
+  implicitWebRTC = false,
 }) => {
   const { t } = useTranslation();
   const videoPassthroughEnabled = dataState.videoPassthrough;
@@ -246,6 +250,7 @@ export const VideoVariantForm: FC<VideoVariantFormProps> = ({
       <VariantOutputSettings
         value={dataState.outputs}
         onChange={outputs => onUpdateField({ fieldName: 'outputs', value: outputs })}
+        implicitWebRTC={implicitWebRTC}
       />
       <Collapse className="advanced-settings">
         <Panel header="Advanced Settings" key="1">

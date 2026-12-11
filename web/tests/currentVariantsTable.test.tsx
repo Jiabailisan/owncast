@@ -39,10 +39,10 @@ const serverConfigVariants: VideoVariant[] = [
   },
 ];
 
-const renderTable = () => {
+const renderTable = (variants: VideoVariant[] = serverConfigVariants) => {
   const value = {
     serverConfig: {
-      videoSettings: { videoQualityVariants: serverConfigVariants },
+      videoSettings: { videoQualityVariants: variants },
     },
     setFieldInConfigState: jest.fn(),
     online: false,
@@ -55,18 +55,23 @@ const renderTable = () => {
 };
 
 describe('CurrentVariantsTable WebRTC output column', () => {
-  test('shows the mode tag (not Off) for a serverconfig variant with outputs.webrtc.enabled', () => {
+  test('shows the mode tag for an enabled variant and Off for an unmapped sibling', () => {
     renderTable();
     const modeTag = screen.getByTestId('variant-webrtc-mode');
     expect(modeTag).toHaveTextContent('Copy');
-    // A variant without an explicit WebRTC block is delivered over WebRTC anyway,
-    // so it must not be labelled Off.
-    expect(screen.queryAllByTestId('variant-webrtc-off')).toHaveLength(0);
+    // Once one variant is explicitly enabled the server delivers only the
+    // enabled variants, so the unmapped one is not delivered over WebRTC.
+    expect(screen.getAllByTestId('variant-webrtc-off')).toHaveLength(1);
+    expect(screen.queryAllByTestId('variant-webrtc-inherit')).toHaveLength(0);
   });
 
-  test('shows the inherit tag for a legacy variant without outputs', () => {
-    renderTable();
+  test('shows the inherit tag for unmapped variants while none is explicitly enabled', () => {
+    renderTable([
+      { ...baseVariant, name: 'legacy' },
+      { ...baseVariant, name: 'opted out', outputs: { webrtc: { enabled: false } } },
+    ]);
     expect(screen.getByText('legacy')).toBeInTheDocument();
     expect(screen.getByTestId('variant-webrtc-inherit')).toHaveTextContent('Follows HLS');
+    expect(screen.getAllByTestId('variant-webrtc-off')).toHaveLength(1);
   });
 });
