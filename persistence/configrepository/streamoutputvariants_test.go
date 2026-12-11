@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/gob"
 	"encoding/json"
+	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -146,6 +147,12 @@ func newEncodingLegacyValue(t *testing.T, ds *datastore.Datastore, variants []mo
 }
 
 func TestTranscoderHLSFilterSeesDisabledAfterRepositoryRoundTrip(t *testing.T) {
+	// NewTranscoder resolves the FFmpeg binary through ValidatedFfmpegPath, which
+	// exits the whole test process when none is installed.
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not available on PATH; skipping transcoder round-trip test")
+	}
+
 	repo, _ := newPhase1TestRepo(t)
 
 	hlsDisabled := models.BoolPtr(false)
