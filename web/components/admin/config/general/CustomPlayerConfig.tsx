@@ -1,4 +1,4 @@
-import { FC, useCallback, useContext, useEffect, useState } from 'react';
+import { FC, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Col, Input, Row, Space, Tag, Typography } from 'antd';
 import { useTranslation } from 'next-export-i18n';
 import { format } from 'date-fns';
@@ -64,6 +64,11 @@ export const CustomPlayerConfig: FC = () => {
   const [savedField, setSavedField] = useState<FieldKind | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{ player?: string; frontend?: string }>({});
   const [loadError, setLoadError] = useState<string | null>(null);
+  // The report this component pushed into the shared config state itself. When
+  // it comes back through the context it was already applied with the right
+  // scope; re-applying it unscoped would reset the other field's unsaved input.
+  const ownReportRef = useRef<AppearanceAdminReport | undefined>(undefined);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const applyReport = useCallback((next: AppearanceAdminReport | undefined, scope?: FieldKind) => {
     if (!next) return;
@@ -81,6 +86,7 @@ export const CustomPlayerConfig: FC = () => {
       try {
         const next = await AppearanceService.getReport();
         applyReport(next, scope);
+        ownReportRef.current = next;
         setFieldInConfigState?.({ fieldName: 'appearance', value: next });
       } catch (error) {
         setLoadError((error as Error)?.message || 'Unable to load appearance information');
@@ -90,12 +96,22 @@ export const CustomPlayerConfig: FC = () => {
   );
 
   useEffect(() => {
+    if (initialReport && initialReport === ownReportRef.current) {
+      return;
+    }
     if (initialReport) {
       applyReport(initialReport);
       return;
     }
     void refresh();
   }, [initialReport, applyReport, refresh]);
+
+  useEffect(
+    () => () => {
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!loadError) return undefined;
@@ -116,7 +132,11 @@ export const CustomPlayerConfig: FC = () => {
       }
       await refresh(kind);
       setSavedField(kind);
-      setTimeout(() => setSavedField(current => (current === kind ? null : current)), 3000);
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = setTimeout(
+        () => setSavedField(current => (current === kind ? null : current)),
+        3000,
+      );
     } catch (error) {
       setFieldErrors(current => ({
         ...current,
