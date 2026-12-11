@@ -293,6 +293,11 @@ func (r *certReloader) getCertificate(_ *tls.ClientHelloInfo) (*tls.Certificate,
 // ReconfigureRTMPS applies the current RTMPS port and certificate path settings
 // live. When either the RTMPS port is unset (<= 0) or the certificate path is
 // empty, RTMPS stops listening without affecting the plain RTMP listener.
+//
+// A configuration that cannot be applied leaves the running listener in place
+// where possible: the certificate is loaded before anything is closed, and a
+// new address is bound before the old listener is released. Only a rebind on
+// the same address has to close the old listener first.
 func (s *Service) ReconfigureRTMPS() error {
 	s.rtmpsReconfigMu.Lock()
 	defer s.rtmpsReconfigMu.Unlock()
@@ -300,27 +305,24 @@ func (s *Service) ReconfigureRTMPS() error {
 	s.listenerMu.Lock()
 	srv := s.rtmpServer
 	prev := s.rtmpsListener
-	s.rtmpsListener = nil
 	s.listenerMu.Unlock()
-
-	if prev != nil {
-		_ = prev.Close()
-	}
 
 	// If Start() has not run yet, the listener will be configured on Start.
 	if srv == nil || s.configRepository == nil {
+		s.detachRTMPSListener(prev)
 		return nil
 	}
 
 	port := s.configRepository.GetRTMPSPortNumber()
 	certPath := strings.TrimSpace(s.configRepository.GetRTMPSCertPath())
 	if port <= 0 || certPath == "" {
-		if prev != nil {
+		if s.detachRTMPSListener(prev) {
 			log.Info("RTMPS listener stopped (disabled).")
 		}
 		return nil
 	}
 
+	// Load the certificate first: a wrong path must not take RTMPS down.
 	reloader, err := newCertReloader(certPath)
 	if err != nil {
 		return err
@@ -333,8 +335,14 @@ func (s *Service) ReconfigureRTMPS() error {
 		GetCertificate: reloader.getCertificate,
 	}
 
+	if prev != nil && sameListenAddress(prev.Addr(), listenAddress) {
+		// The port cannot be bound twice, so the old listener has to go first.
+		s.detachRTMPSListener(prev)
+	}
+
 	lis, err := tls.Listen("tcp", listenAddress, tlsCfg)
 	if err != nil {
+		// A listener on a different address is still running and serving.
 		return fmt.Errorf("unable to listen for RTMPS on %s: %w", listenAddress, err)
 	}
 
@@ -358,6 +366,44 @@ func (s *Service) ReconfigureRTMPS() error {
 	log.Infof("RTMPS is accepting inbound TLS streams on %s (cert: %s).", listenAddress, activeCertFile)
 	go s.serveRTMPS(lis, srv)
 	return nil
+}
+
+// detachRTMPSListener closes lis if it is still the active RTMPS listener and
+// reports whether it did.
+func (s *Service) detachRTMPSListener(lis net.Listener) bool {
+	if lis == nil {
+		return false
+	}
+	s.listenerMu.Lock()
+	active := s.rtmpsListener == lis
+	if active {
+		s.rtmpsListener = nil
+	}
+	s.listenerMu.Unlock()
+	if active {
+		_ = lis.Close()
+	}
+
+	return active
+}
+
+// sameListenAddress reports whether a bound listener address and a configured
+// host:port would compete for the same port. An unspecified or differing host
+// on the same port is treated as the same address, since binding would fail.
+func sameListenAddress(bound net.Addr, configured string) bool {
+	if bound == nil {
+		return false
+	}
+	_, boundPort, err := net.SplitHostPort(bound.String())
+	if err != nil {
+		return true
+	}
+	_, configuredPort, err := net.SplitHostPort(configured)
+	if err != nil {
+		return true
+	}
+
+	return boundPort == configuredPort
 }
 
 func (s *Service) rtmpsListenerActive(lis net.Listener) bool {

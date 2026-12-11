@@ -286,6 +286,31 @@ func TestRTMPSDisabledWhenUnsetAndLiveReconfigure(t *testing.T) {
 	}
 	_ = conn.Close()
 
+	// A certificate path that cannot be loaded is rejected without taking the
+	// running listener down.
+	svc.listenerMu.Lock()
+	running := svc.rtmpsListener
+	svc.listenerMu.Unlock()
+	cfg.mu.Lock()
+	cfg.certPath = filepath.Join(dir, "missing")
+	cfg.mu.Unlock()
+	if err := svc.ReconfigureRTMPS(); err == nil {
+		t.Fatal("ReconfigureRTMPS with a missing certificate must fail")
+	}
+	svc.listenerMu.Lock()
+	still := svc.rtmpsListener
+	svc.listenerMu.Unlock()
+	if still == nil || still != running {
+		t.Fatal("a failed reconfigure must keep the running RTMPS listener")
+	}
+	conn, err = tls.Dial("tcp", net.JoinHostPort("127.0.0.1", strconvItoa(rtmpsPort)), &tls.Config{
+		InsecureSkipVerify: true, //nolint:gosec // self-signed test cert
+	})
+	if err != nil {
+		t.Fatalf("RTMPS stopped serving after a failed reconfigure: %v", err)
+	}
+	_ = conn.Close()
+
 	// Clearing certPath immediately stops the RTMPS listener.
 	cfg.mu.Lock()
 	cfg.certPath = ""
