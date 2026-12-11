@@ -20,9 +20,12 @@ import (
 //     trust is disabled outright. It never falls back to the built-in set, because a
 //     typo must not silently widen who can claim an address.
 //
-// Header selection is explicit. OWNCAST_TRUST_PROXY_HEADERS lists the headers a
-// trusted peer may supply; when it is unset or empty no header is trusted and the
-// peer address is used.
+// OWNCAST_TRUST_PROXY_HEADERS lists the headers a trusted peer may supply. When it
+// is unset or empty the default applies: X-Forwarded-For (read from the right, see
+// below) is trusted from the built-in peer set widened to private-network peers
+// (RFC 1918 and IPv6 ULA), so the usual nginx, Caddy, Docker or Cloudflare Tunnel
+// deployment reports real viewer addresses without extra configuration. Set it to
+// "none" to trust no header at all.
 //
 //	OWNCAST_TRUST_PROXY_HEADERS=cf-connecting-ip,x-forwarded-for
 //
@@ -39,6 +42,7 @@ const (
 	headerCloudflare = "cf-connecting-ip"
 	headerRealIP     = "x-real-ip"
 	headerForwarded  = "x-forwarded-for"
+	headerNone       = "none"
 )
 
 // trustedProxyPolicy is the resolved policy. A nil Ranges slice means "use the
@@ -50,6 +54,9 @@ type trustedProxyPolicy struct {
 	cloudflare   bool
 	realIP       bool
 	forwardedFor bool
+	// privatePeers additionally lets private-network peers supply headers. It is
+	// part of the default policy only and never applies with explicit ranges.
+	privatePeers bool
 }
 
 var currentProxyPolicy atomic.Pointer[trustedProxyPolicy]
@@ -81,7 +88,18 @@ func resolveProxyPolicy() *trustedProxyPolicy {
 		}
 	}
 
-	for _, name := range strings.Split(os.Getenv(envTrustProxyHeaders), ",") {
+	rawHeaders := strings.TrimSpace(os.Getenv(envTrustProxyHeaders))
+	if rawHeaders == "" {
+		// Default: the rightmost-untrusted X-Forwarded-For hop from a local or
+		// private-network proxy. A client cannot forge it, because hops it adds sit
+		// to the left of the one the proxy appends.
+		policy.forwardedFor = true
+		policy.privatePeers = true
+
+		return policy
+	}
+
+	for _, name := range strings.Split(rawHeaders, ",") {
 		switch strings.ToLower(strings.TrimSpace(name)) {
 		case headerCloudflare:
 			policy.cloudflare = true
@@ -89,6 +107,7 @@ func resolveProxyPolicy() *trustedProxyPolicy {
 			policy.realIP = true
 		case headerForwarded:
 			policy.forwardedFor = true
+		case headerNone, "":
 		}
 	}
 
@@ -162,4 +181,26 @@ func peerIsTrusted(address string) bool {
 	}
 
 	return false
+}
+
+// peerMayForwardClientAddress reports whether the client address may be taken
+// from this peer's forwarding headers. It is peerIsTrusted, widened to
+// private-network peers under the default policy (a proxy container or a proxy
+// on another LAN host). The wider set is deliberately not used to skip
+// X-Forwarded-For hops or by IsTrustedProxyPeer, so a LAN viewer's own private
+// address is still reported and other callers keep the narrow trust.
+func peerMayForwardClientAddress(address string) bool {
+	if peerIsTrusted(address) {
+		return true
+	}
+	policy := TrustedProxyPolicy()
+	if policy.invalid || len(policy.ranges) > 0 || !policy.privatePeers {
+		return false
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(address))
+	if err != nil {
+		return false
+	}
+
+	return addr.Unmap().IsPrivate()
 }

@@ -33,13 +33,16 @@ func GenerateClientIDFromRequest(req *http.Request) string {
 //     appended sits to the left of the hops our proxies added.
 //  3. The peer address.
 //
-// Headers are only trusted when the peer is loopback/private, i.e. when a proxy
-// is actually in front. A request arriving straight from the internet on a public
-// peer keeps its real address, so the headers cannot be used to forge it.
+// Headers are only trusted when the peer is a proxy we trust (loopback, this
+// host's addresses, a private-network peer under the default policy, or the
+// configured OWNCAST_TRUSTED_PROXY_RANGES) and only the headers enabled by the
+// policy are read; see trustedproxy.go. A request arriving straight from the
+// internet on a public peer keeps its real address, so the headers cannot be
+// used to forge it.
 func GetIPAddressFromRequest(req *http.Request) string {
 	peer := NormalizeIP(hostOnly(req.RemoteAddr))
 	policy := TrustedProxyPolicy()
-	if peerIsTrusted(peer) {
+	if peerMayForwardClientAddress(peer) {
 		if cloudflare := strings.TrimSpace(req.Header.Get("CF-Connecting-IP")); policy.cloudflare && cloudflare != "" {
 			if net.ParseIP(cloudflare) != nil {
 				return NormalizeIP(cloudflare)

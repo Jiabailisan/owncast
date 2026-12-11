@@ -99,7 +99,7 @@ The `feat/srt-webrtc-develop` branch adds SRT ingest alongside RTMP and low-late
 
 ### Deployment notes
 
-**Viewer addresses behind a proxy.** This branch uses the direct connection address unless proxy headers are explicitly enabled. Set `OWNCAST_TRUST_PROXY_HEADERS` on the Owncast service to the header names your proxy reliably sets. Set `OWNCAST_TRUSTED_PROXY_RANGES` to the addresses of the proxies that connect directly to Owncast, for example:
+**Viewer addresses behind a proxy.** By default the viewer address is read from `X-Forwarded-For` when the request comes from loopback, from this host's own addresses or from a private-network peer (RFC 1918 or IPv6 ULA, for example a proxy container). The rightmost hop that is not one of those local proxies is used, so a client cannot choose its own address by sending the header itself; requests from public peers always use the connection address. This covers the usual nginx, Caddy, Docker and Cloudflare Tunnel setups without configuration. If Owncast is reachable directly from an untrusted private network, or to use other headers, set `OWNCAST_TRUST_PROXY_HEADERS` to the header names your proxy reliably sets (or `none` to trust no header) and `OWNCAST_TRUSTED_PROXY_RANGES` to the addresses of the proxies that connect directly to Owncast, for example:
 
 ```dotenv
 OWNCAST_TRUST_PROXY_HEADERS=x-real-ip
