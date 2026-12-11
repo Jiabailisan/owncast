@@ -30,12 +30,14 @@ type ExternalAccessTokenHandlerFunc func(models.ExternalAPIUser, http.ResponseWr
 // UserAccessTokenHandlerFunc is a function that is called after validing user access.
 type UserAccessTokenHandlerFunc func(models.User, http.ResponseWriter, *http.Request)
 
-// adminAuthRealm is the WWW-Authenticate realm string used by every admin
+// AdminAuthRealm is the WWW-Authenticate realm string used by every admin
 // auth challenge in Owncast. Anything that gates on admin Basic Auth (the
 // main admin API, the plugin management API, plugin admin pages) must
 // challenge with this exact realm so the browser shares one credential
 // cache across all of them.
-const adminAuthRealm = "Owncast Authenticated Request"
+const AdminAuthRealm = "Owncast Authenticated Request"
+
+const adminAuthRealm = AdminAuthRealm
 
 const (
 	adminCSRFHeader        = "X-Owncast-CSRF-Protection"

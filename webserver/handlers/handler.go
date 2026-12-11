@@ -39,7 +39,7 @@ func (s *ServerInterfaceImpl) Handler() http.Handler {
 
 	return generated.HandlerWithOptions(s, generated.ChiServerOptions{
 		BaseRouter:       r,
-		ErrorHandlerFunc: writeParameterError,
+		ErrorHandlerFunc: s.writeParameterError,
 	})
 }
 
@@ -47,15 +47,15 @@ func (s *ServerInterfaceImpl) Handler() http.Handler {
 // malformed parameter on an admin route was answered with a bare 400 before the
 // admin authentication ran, so an unauthenticated caller learned that the endpoint
 // exists and got a text/plain body that is not part of the API schema. Admin routes
-// answer 401 first now, and everything else gets a JSON 400.
-func writeParameterError(w http.ResponseWriter, r *http.Request, err error) {
-	if strings.HasPrefix(r.URL.Path, "/api/admin/") {
-		if _, _, ok := r.BasicAuth(); !ok {
-			w.Header().Set("WWW-Authenticate", `Basic realm="Owncast"`)
-			w.WriteHeader(http.StatusUnauthorized)
+// answer 401 first now, unless the request carries valid admin credentials (a
+// present but wrong Authorization header is not enough), with the same realm as
+// every other admin challenge; everything else gets a JSON 400.
+func (s *ServerInterfaceImpl) writeParameterError(w http.ResponseWriter, r *http.Request, err error) {
+	if strings.HasPrefix(r.URL.Path, "/api/admin/") && !s.isAdminRequest(r) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="`+middleware.AdminAuthRealm+`"`)
+		w.WriteHeader(http.StatusUnauthorized)
 
-			return
-		}
+		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -64,6 +64,14 @@ func writeParameterError(w http.ResponseWriter, r *http.Request, err error) {
 		"success": false,
 		"message": "invalid request parameters: " + err.Error(),
 	})
+}
+
+func (s *ServerInterfaceImpl) isAdminRequest(r *http.Request) bool {
+	if s == nil || s.h == nil || s.h.middleware == nil {
+		return false
+	}
+
+	return s.h.middleware.IsAdminRequest(r)
 }
 
 func (s *ServerInterfaceImpl) GetStatus(w http.ResponseWriter, r *http.Request) {
