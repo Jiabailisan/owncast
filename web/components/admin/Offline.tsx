@@ -33,31 +33,13 @@ const ProfileTwoTone = dynamic(() => import('@ant-design/icons/ProfileTwoTone'),
   ssr: false,
 });
 
-const SRT_KEY_PLACEHOLDER = 'STREAM_KEY';
-
-// srtStreamIdExample returns a streamid the server accepts, preferring the
-// simplest enabled format. An empty list means every format is enabled
-// (models.SRTStreamIDFormatsContains).
-export function srtStreamIdExample(formats: string[]): string {
-  const enabled = (format: string) => formats.length === 0 || formats.includes(format);
-  if (enabled('raw-key')) return SRT_KEY_PLACEHOLDER;
-  if (enabled('publish:/live/<key>')) return `publish:/live/${SRT_KEY_PLACEHOLDER}`;
-  return `#!::r=live/${SRT_KEY_PLACEHOLDER},m=publish`;
-}
-
 function generateStreamURL(
   protocol: 'rtmp' | 'srt' | 'rtmps',
   serverURL: string,
   port: string | number,
-  srtStreamIdFormats: string[] = [],
 ) {
   const host = serverURL.replace(/(^\w+:|^)\/\//, '');
   const formattedHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-  if (protocol === 'srt') {
-    // SRT has no path: the server reads the stream key from the streamid, in
-    // one of the formats enabled in the SRT settings.
-    return `srt://${formattedHost}:${port}?mode=caller&streamid=${srtStreamIdExample(srtStreamIdFormats)}`;
-  }
   return `${protocol}://${formattedHost}:${port}/live`;
 }
 
@@ -73,11 +55,7 @@ export const Offline: FC<OfflineProps> = ({ logs = [], config }) => {
   const { serverConfig } = serverStatusData || {};
   const { rtmpServerPort, rtmpsServerPort, streamKeyOverridden } = serverConfig || {};
   const instanceUrl = global.window?.location.hostname || '';
-  const [srtConfig, setSrtConfig] = useState<{
-    enabled: boolean;
-    port: number;
-    streamIdFormats: string[];
-  } | null>(null);
+  const [srtConfig, setSrtConfig] = useState<{ enabled: boolean; port: number } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -87,9 +65,6 @@ export const Offline: FC<OfflineProps> = ({ logs = [], config }) => {
           setSrtConfig({
             enabled: Boolean(result.config.enabled),
             port: Number(result.config.port) || 0,
-            streamIdFormats: Array.isArray(result.config.streamIdFormats)
-              ? result.config.streamIdFormats
-              : [],
           });
         }
       })
@@ -104,9 +79,7 @@ export const Offline: FC<OfflineProps> = ({ logs = [], config }) => {
     streamURLs.push(generateStreamURL('rtmp', instanceUrl, rtmpServerPort));
   }
   if (instanceUrl && srtConfig?.enabled && srtConfig.port > 0) {
-    streamURLs.push(
-      generateStreamURL('srt', instanceUrl, srtConfig.port, srtConfig.streamIdFormats),
-    );
+    streamURLs.push(generateStreamURL('srt', instanceUrl, srtConfig.port));
   }
   if (instanceUrl && Number(rtmpsServerPort) > 0) {
     streamURLs.push(generateStreamURL('rtmps', instanceUrl, rtmpsServerPort));
