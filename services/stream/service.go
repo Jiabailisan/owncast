@@ -113,12 +113,20 @@ type Service struct {
 	// stream flaps.
 	lastNotifiedUnixNano atomic.Int64
 
-	// webhookStartedEpoch records the broadcastEpoch for which a STREAM_STARTED
-	// webhook was actually emitted (after goLiveNotificationDelay and debounce).
-	// STREAM_STOPPED is only emitted when tearing down that matching epoch, so
-	// short reconnect storms never spam unpaired start/stop webhooks. Guarded by
-	// lifecycleMu.
+	// webhookStartedEpoch records the broadcastEpoch that webhook subscribers
+	// currently believe is live: the epoch a STREAM_STARTED webhook was emitted
+	// for (after goLiveNotificationDelay), or the epoch that inherited it when a
+	// publisher reconnected inside the offline grace window. Zero means the
+	// subscribers were last told the stream is offline (or were never told it
+	// was live). Guarded by lifecycleMu.
 	webhookStartedEpoch uint64
+
+	// pendingStoppedWebhook holds the STREAM_STOPPED webhook that is waiting
+	// out goOfflineWebhookGrace. A publisher that reconnects inside the grace
+	// window cancels it, so a weak-network flap produces neither a STOPPED nor
+	// a second STARTED and the start/stop events stay paired. Guarded by
+	// lifecycleMu.
+	pendingStoppedWebhook *pendingStoppedWebhook
 
 	// HLS transcoder plumbing. handler routes finished playlists/segments
 	// to the storage provider; fileWriter feeds the transcoder's output

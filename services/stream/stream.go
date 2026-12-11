@@ -124,6 +124,10 @@ func (s *Service) Stop(_ context.Context) {
 	s.lifecycleMu.Unlock()
 	s.StopOfflineCleanupTimer()
 	s.stopOnlineCleanupTimer()
+	// A STREAM_STOPPED still waiting out its grace window would be lost with the
+	// process; deliver it now so subscribers are not left believing the stream is
+	// live.
+	s.flushPendingStoppedWebhook()
 }
 
 func (s *Service) createInitialOfflineState() error {
@@ -486,9 +490,11 @@ func (s *Service) applyStreamOnline(broadcast *models.CurrentBroadcast, session 
 	s.chat.SendAllWelcomeMessage()
 
 	// Send delayed notification messages and STREAM_STARTED webhook using the
-	// same warm-up and debounce window so short reconnect flaps do not spam
-	// Discord, Fediverse, or webhook subscribers.
+	// same warm-up window so short reconnect flaps do not spam Discord,
+	// Fediverse, or webhook subscribers. A reconnect inside the offline grace
+	// window inherits the previous broadcast's STREAM_STARTED instead.
 	s.lifecycleMu.Lock()
+	s.inheritPendingStoppedWebhookLocked(epoch)
 	if s.onlineTimerCancelFunc != nil {
 		s.onlineTimerCancelFunc()
 	}
@@ -650,6 +656,10 @@ func (s *Service) applyStreamOffline(session ingest.Session) {
 	shouldSendStoppedWebhook := epoch != 0 && s.webhookStartedEpoch == epoch
 	if shouldSendStoppedWebhook {
 		s.webhookStartedEpoch = 0
+		// Hold STREAM_STOPPED for the grace window: a publisher on a weak
+		// network that reconnects inside it keeps the subscribers' live state
+		// and produces no webhook at all.
+		s.scheduleStoppedWebhookLocked(streamTitle)
 	}
 	s.lifecycleMu.Unlock()
 
@@ -700,10 +710,6 @@ func (s *Service) applyStreamOffline(session ingest.Session) {
 	s.StartOfflineCleanupTimer()
 	s.stopOnlineCleanupTimer()
 	s.saveStats()
-
-	if shouldSendStoppedWebhook && s.webhooks != nil {
-		go s.webhooks.SendStreamStatusEvent(models.StreamStopped, streamTitle)
-	}
 }
 
 // StartOfflineCleanupTimer fires a cleanup after n minutes being
@@ -835,17 +841,29 @@ func (s *Service) startLiveStreamNotificationsTimer(epoch uint64) context.Cancel
 				s.lifecycleMu.Unlock()
 				return
 			}
-			if lastNano := s.lastNotifiedUnixNano.Load(); lastNano != 0 && time.Since(time.Unix(0, lastNano)) < debounce {
-				s.lifecycleMu.Unlock()
-				return
+			// The webhook follows the subscribers' view of the stream, not the
+			// notification debounce: once they were told the stream stopped they
+			// must hear STREAM_STARTED again, or they would believe a live stream
+			// is offline. Reconnects inside the offline grace window already
+			// inherited the previous STREAM_STARTED and send nothing.
+			sendStartedWebhook := s.webhookStartedEpoch == 0
+			if sendStartedWebhook {
+				s.webhookStartedEpoch = epoch
 			}
-			s.lastNotifiedUnixNano.Store(time.Now().UnixNano())
-			s.webhookStartedEpoch = epoch
+			notify := true
+			if lastNano := s.lastNotifiedUnixNano.Load(); lastNano != 0 && time.Since(time.Unix(0, lastNano)) < debounce {
+				notify = false
+			} else {
+				s.lastNotifiedUnixNano.Store(time.Now().UnixNano())
+			}
 			s.lifecycleMu.Unlock()
 
 			title := s.currentStreamTitle()
-			if s.webhooks != nil {
+			if sendStartedWebhook && s.webhooks != nil {
 				go s.webhooks.SendStreamStatusEvent(models.StreamStarted, title)
+			}
+			if !notify {
+				return
 			}
 
 			// Send Fediverse message.
