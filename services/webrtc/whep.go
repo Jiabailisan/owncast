@@ -97,7 +97,9 @@ func (h *whepHandler) serveWHEP(w http.ResponseWriter, r *http.Request) {
 	clientIP := h.service.clientIP(r)
 
 	if !h.service.limiter.allow(clientIP) {
-		retryAfter := 60 / max(1, cfg.SignalingRateLimit)
+		// At least one second: above 60 requests per minute the integer division
+		// is zero, and writeError omits a zero Retry-After entirely.
+		retryAfter := max(1, 60/max(1, cfg.SignalingRateLimit))
 		h.writeError(w, r, http.StatusTooManyRequests, CodeRateLimited, "signaling rate limit exceeded", retryAfter)
 
 		return
