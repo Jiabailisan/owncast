@@ -1,4 +1,5 @@
 import type { FieldError } from '../interfaces/settings-metadata.model';
+import { parseRetryAfterSeconds } from '../services/whep-client';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const semverGt = require('semver/functions/gt');
@@ -335,7 +336,8 @@ export async function adminRequest<T = any>(
     if (!response.ok) {
       const fieldErrors: FieldError[] = Array.isArray(json?.fieldErrors) ? json.fieldErrors : [];
       const retryHeader = response.headers?.get?.('Retry-After') ?? null;
-      const retryAfterSeconds = retryHeader ? Number(retryHeader) || null : null;
+      // Seconds or an HTTP date (RFC 9110); Number() alone turned a date into null.
+      const retryAfterSeconds = parseRetryAfterSeconds(retryHeader);
       throw new APIError(extractAPIErrorMessage(response.status, json, text), {
         status: response.status,
         code: typeof json?.code === 'string' ? json.code : undefined,

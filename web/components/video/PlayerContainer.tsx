@@ -241,7 +241,7 @@ export const PlayerContainer: FC<PlayerContainerProps> = ({
       transport={transportPreference}
       webrtcAvailable={webRTCAvailable}
       onTransportChange={handleTransportChange}
-      transportError={protocol === 'hls' ? fallbackReason?.message : undefined}
+      transportError={fallbackReason?.message}
       className={className}
     />
   );
