@@ -120,7 +120,16 @@ func (t *fanoutTrack) Kind() webrtc.RTPCodecType {
 	}
 }
 
-const fanoutParallelThreshold = 8
+// fanoutParallelThreshold is the viewer count from which WriteRTP fans out
+// across goroutines, and fanoutMinShard the fewest bindings one goroutine
+// handles. Sizing shards by viewers rather than by GOMAXPROCS keeps a mid-sized
+// audience from paying for a goroutine per core on every RTP packet (about 1400
+// per second for a 1440p60 video track), while a large audience still spreads
+// its SRTP and socket writes across cores.
+const (
+	fanoutParallelThreshold = 16
+	fanoutMinShard          = 8
+)
 
 func writeToBinding(b fanoutBinding, p *rtp.Packet) error {
 	hdr := p.Header
@@ -146,54 +155,53 @@ func (t *fanoutTrack) WriteRTP(p *rtp.Packet) error {
 	bindings := *snap
 
 	if len(bindings) < fanoutParallelThreshold {
-		var writeErrs []error
-		for _, b := range bindings {
-			if err := writeToBinding(b, p); err != nil {
-				writeErrs = append(writeErrs, err)
-			}
-		}
-		return errors.Join(writeErrs...)
+		return writeShard(bindings, p)
 	}
 
-	workers := runtime.GOMAXPROCS(0)
-	if workers < 2 {
-		workers = 2
-	}
-	if workers > len(bindings) {
-		workers = len(bindings)
-	}
-
-	chunkSize := (len(bindings) + workers - 1) / workers
-	errCh := make(chan error, workers)
+	shards := fanoutShardCount(len(bindings), runtime.GOMAXPROCS(0))
+	chunkSize := (len(bindings) + shards - 1) / shards
+	// One error slot per shard instead of a channel; the calling goroutine
+	// writes the first shard itself, so only shards-1 goroutines start.
+	errs := make([]error, shards)
 	var wg sync.WaitGroup
-	for start := 0; start < len(bindings); start += chunkSize {
-		end := start + chunkSize
-		if end > len(bindings) {
-			end = len(bindings)
+	for shard := 1; shard < shards; shard++ {
+		start := shard * chunkSize
+		if start >= len(bindings) {
+			break
 		}
-		shard := bindings[start:end]
+		end := min(start+chunkSize, len(bindings))
 		wg.Add(1)
-		go func(s []fanoutBinding) {
+		go func(slot int, s []fanoutBinding) {
 			defer wg.Done()
-			var errs []error
-			for _, b := range s {
-				if err := writeToBinding(b, p); err != nil {
-					errs = append(errs, err)
-				}
-			}
-			if len(errs) > 0 {
-				errCh <- errors.Join(errs...)
-			}
-		}(shard)
+			errs[slot] = writeShard(s, p)
+		}(shard, bindings[start:end])
 	}
+	errs[0] = writeShard(bindings[:min(chunkSize, len(bindings))], p)
 	wg.Wait()
-	close(errCh)
 
-	var combined []error
-	for err := range errCh {
-		combined = append(combined, err)
+	return errors.Join(errs...)
+}
+
+// fanoutShardCount sizes the parallel fan-out: at least fanoutMinShard bindings
+// per shard and never more shards than cores.
+func fanoutShardCount(bindings, procs int) int {
+	shards := bindings / fanoutMinShard
+	if shards > procs {
+		shards = procs
 	}
-	return errors.Join(combined...)
+
+	return max(shards, 1)
+}
+
+func writeShard(bindings []fanoutBinding, p *rtp.Packet) error {
+	var writeErrs []error
+	for _, b := range bindings {
+		if err := writeToBinding(b, p); err != nil {
+			writeErrs = append(writeErrs, err)
+		}
+	}
+
+	return errors.Join(writeErrs...)
 }
 
 // variantTracks is the pair of shared tracks for one variant. Every viewer of
