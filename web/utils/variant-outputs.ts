@@ -84,7 +84,9 @@ export function webRTCEnabledForVariant(variant: VideoVariant): boolean {
 // True when any variant has WebRTC explicitly switched on. From then on the
 // server delivers only the explicitly enabled variants over WebRTC.
 export function hasExplicitWebRTCVariant(variants: VideoVariant[], ignoreIndex = -1): boolean {
-  return variants.some((variant, index) => index !== ignoreIndex && webRTCEnabledForVariant(variant));
+  return variants.some(
+    (variant, index) => index !== ignoreIndex && webRTCEnabledForVariant(variant),
+  );
 }
 
 // Whether the server delivers this variant over WebRTC without an explicit
