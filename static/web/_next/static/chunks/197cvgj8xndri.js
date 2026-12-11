@@ -28,7 +28,7 @@ __turbopack_load_page_chunks__("/admin", [
   "static/chunks/3ax95fp8y0osk.js",
   "static/chunks/414xhd9p3zaet.js",
   "static/chunks/228elxus4qeee.js",
-  "static/chunks/1ks-_ulg480g3.js",
+  "static/chunks/0ul9-cbeuoem6.js",
   "static/chunks/1cpxuraxw7lvy.css",
-  "static/chunks/turbopack-0694tzsokfmfk.js"
+  "static/chunks/turbopack-2z1gecrmp216k.js"
 ])

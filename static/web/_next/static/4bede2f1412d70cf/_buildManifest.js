@@ -6,7 +6,7 @@ self.__BUILD_MANIFEST = {
     "static/chunks/29a_jpa_bvh0a.js"
   ],
   "/admin": [
-    "static/chunks/1ms868ch0zlxb.js"
+    "static/chunks/197cvgj8xndri.js"
   ],
   "/admin/access-tokens": [
     "static/chunks/2f9f84g_dyhwu.js"
