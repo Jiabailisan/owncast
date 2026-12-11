@@ -1,4 +1,4 @@
-import { CSSProperties, FC, useCallback, useEffect, useRef, useState } from 'react';
+import { CSSProperties, FC, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import classNames from 'classnames';
 import { useHotkeys } from 'react-hotkeys-hook';
@@ -15,6 +15,8 @@ import { WHEPIceServer } from '../../../interfaces/whep.model';
 import { WebRTCVariantInfo } from '../../../interfaces/client-config.model';
 import { WHEPError } from '../../../services/whep-client';
 import { ConnectWHEPRequest, WHEPSessionHandle, connectWHEP } from '../../../services/whep-client';
+import { ClientConfigServiceContext } from '../../../services/client-config-service';
+import { freshIceServers, hasIceCredentials } from './ice-refresh';
 import {
   startWebRTCStatsBeacon,
   WebRTCStatsBeacon,
@@ -152,6 +154,12 @@ export const WebRTCPlayer: FC<WebRTCPlayerProps> = ({
   // The heartbeat keeps the viewer count accurate and reports what only the
   // player can know: the quality it settled on and the latency it experiences.
   const reporter = useRef<ViewerReporter | null>(null);
+  const clientConfigService = useContext(ClientConfigServiceContext);
+  // Read at connect time rather than listed as an effect dependency: a changed
+  // ICE server list applies to the next connection (reconnect, quality switch)
+  // without tearing down a session that is playing fine.
+  const iceServersRef = useRef(iceServers);
+  iceServersRef.current = iceServers;
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [isPlaying, setIsPlaying] = useState(false);
   // Buffering is tracked the same way the HLS player tracks it, so a stalled
@@ -596,12 +604,28 @@ export const WebRTCPlayer: FC<WebRTCPlayerProps> = ({
     setStats(prev => ({ ...prev, collecting: true }));
     setSparklines({ video: [], audio: [] });
 
-    sessionFactoryImpl({
-      whepUrl,
-      variantIndex: effectiveVariant,
-      iceServers,
-      signal: controller.signal,
-    })
+    const connect = (currentIceServers: WHEPIceServer[] | undefined) =>
+      sessionFactoryImpl({
+        whepUrl,
+        variantIndex: effectiveVariant,
+        iceServers: currentIceServers,
+        signal: controller.signal,
+      });
+    // Only servers with (short-lived) credentials need a fresh read; otherwise
+    // connect straight away.
+    const sessionPromise = hasIceCredentials(iceServersRef.current)
+      ? freshIceServers(iceServersRef.current, async () => {
+          const config = await clientConfigService.getConfig();
+          return config?.webrtc?.iceServers;
+        }).then(currentIceServers => {
+          if (cancelled) {
+            throw new WHEPError('network', 'WHEP request was aborted');
+          }
+          return connect(currentIceServers);
+        })
+      : connect(iceServersRef.current);
+
+    sessionPromise
       .then(async session => {
         if (cancelled) {
           // The caller has already moved on, so close the local connection
