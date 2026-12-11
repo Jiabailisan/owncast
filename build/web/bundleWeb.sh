@@ -66,7 +66,11 @@ function walk(dir) {
         const attrs = match[1] || "";
         const body = (match[2] || "").trim();
         if (!body) continue;
-        if (/\bsrc\s*=/i.test(attrs) || /\bnonce\s*=/i.test(attrs)) continue;
+        if (/\bsrc\s*=/i.test(attrs)) continue;
+        // Only the server-rendered template placeholder is a real nonce: the
+        // index handler fills {{.Nonce}} per request. Any other nonce value is
+        // fixed at build time and would not match the CSP header.
+        if (/\bnonce\s*=\s*["\x27]\{\{\.Nonce\}\}["\x27]/i.test(attrs)) continue;
         const typeMatch = attrs.match(/\btype\s*=\s*["\x27]?([^"\x27\s>]+)/i);
         const type = typeMatch ? typeMatch[1].toLowerCase() : "";
         if (type === "application/json" || type === "application/ld+json" || type === "text/template") {
