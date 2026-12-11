@@ -175,8 +175,10 @@ func (s *Service) handleConn(c *rtmp.Conn, nc net.Conn) {
 	}
 
 	if !s.publishCurrentSession(session) {
-		_ = nc.Close()
-		_ = rtmpIn.Close()
+		// The session already holds the publisher slot; closing it runs the close
+		// callback, which releases the slot as well as the connection. Closing only
+		// the sockets would leave the slot taken.
+		session.Close(nil)
 		return
 	}
 	session.startStatsSampler()
