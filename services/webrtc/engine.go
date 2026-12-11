@@ -331,6 +331,15 @@ func (e *engine) newPeerConnection() (*webrtc.PeerConnection, stats.Getter, cc.B
 
 	pc, err := e.api.NewPeerConnection(webrtc.Configuration{ICEServers: e.iceServers})
 	if err != nil {
+		// The interceptor factories may already have queued a getter and an
+		// estimator for this attempt. createMu serializes creation, so anything
+		// pending belongs to the failed connection and must not be handed to the
+		// next one or kept for the life of the process.
+		e.mu.Lock()
+		e.pendingStats = e.pendingStats[:0]
+		e.pendingEstimators = e.pendingEstimators[:0]
+		e.mu.Unlock()
+
 		return nil, nil, nil, fmt.Errorf("new peer connection: %w", err)
 	}
 
